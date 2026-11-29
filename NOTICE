@@ -1,0 +1,19 @@
+FckCensor Web (неофициальный порт)
+===================================
+
+Неофициальный веб-порт F_ckCensor для music.yandex.ru. Проект не связан с ООО «Яндекс»
+и не является официальным продуктом авторов F_ckCensor.
+
+Сторонний код и данные
+----------------------
+
+* F_ckCensor — https://github.com/S4YN3X/F_ckCensor
+  MIT License, Copyright (c) 2026 S4YN3X.
+  Renderer-часть assets/inject.js извлекается при сборке без изменений (файл renderer.js),
+  поверх неё применяются патчи из каталога patches/ репозитория этого проекта.
+
+* FckCensor и база FckCensorData — https://github.com/Hazzz895/FckCensor,
+  https://github.com/Hazzz895/FckCensorData (автор — Hazzz895).
+
+* База замен fcensor-data/FkCensorData — https://github.com/fcensor-data/FkCensorData.
+  Загружается во время работы как данные; в расширение не включается.
