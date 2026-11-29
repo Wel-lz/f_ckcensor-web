@@ -3,28 +3,107 @@ import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
-import { test as base, chromium, type BrowserContext, type Worker } from '@playwright/test';
+import { test as base, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const EXT_DIR = join(ROOT, 'dist-test');
 const MOCK_DIR = join(ROOT, 'tests', 'e2e', 'mock');
 
-/** Простой сервер mock-страниц: отдаёт файлы из tests/e2e/mock/. */
+/**
+ * CSP mock-страницы — те же ограничения, что у music.yandex.ru (RECON §2, H4): GitHub не разрешён
+ * ни в connect-src, ни в media-src, ни в img-src; blob: и data: разрешены.
+ */
+export const MOCK_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "connect-src 'self' blob: https://api.music.yandex.ru",
+  "media-src 'self' blob: data:",
+  "img-src 'self' blob: data:",
+].join('; ');
+
+const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8' };
+
+/** Сервер mock-страниц: отдаёт файлы из tests/e2e/mock/, HTML — с CSP. */
 function startMockServer(): Promise<Server> {
   const server = createServer((req, res) => {
-    const name = (req.url ?? '/').split('?')[0] === '/' ? 'index.html' : (req.url ?? '').slice(1).split('?')[0];
-    if (!name || !/^[a-z0-9-]+\.html$/.test(name)) {
+    const path = (req.url ?? '/').split('?')[0] ?? '/';
+    const name = path === '/' ? 'index.html' : path.slice(1);
+    const m = /^[a-z0-9-]+\.(html|js)$/.exec(name);
+    if (!m) {
       res.writeHead(404).end();
       return;
     }
     try {
       const body = readFileSync(join(MOCK_DIR, name));
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(body);
+      const headers: Record<string, string> = { 'content-type': TYPES[m[1]!]! };
+      if (m[1] === 'html') headers['content-security-policy'] = MOCK_CSP;
+      res.writeHead(200, headers).end(body);
     } catch {
       res.writeHead(404).end();
     }
   });
   return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok(server)));
+}
+
+// ---- данные для тестов ----
+
+export const RAW = 'https://raw.githubusercontent.com/fcensor-data/FkCensorData_01/refs/heads/main/tracks/';
+export const TRACK_IN_BASE = '1001';
+export const TRACK_NOT_IN_BASE = '2002';
+/** «mp3» замены: содержимое не важно, проверяем, что байты дошли до страницы целиком. */
+export const FAKE_MP3 = Buffer.from(Array.from({ length: 4096 }, (_, i) => i % 251));
+
+export interface SeedOptions {
+  enabled?: boolean;
+  reachable?: boolean;
+}
+
+/** Кладёт базу и состояние в chrome.storage.local расширения (в тестовой сборке SW GitHub не трогает). */
+export async function seed(sw: Worker, opts: SeedOptions = {}): Promise<void> {
+  const list = {
+    replacements: { [TRACK_IN_BASE]: { url: RAW + TRACK_IN_BASE } },
+    meta: { tracks: {}, albums: {}, artists: {}, insertions: {}, trackAlbums: {} },
+    hash: 'test',
+    sha: null,
+    count: 1,
+  };
+  await sw.evaluate(
+    async ([list, enabled, reachable]) => {
+      await chrome.storage.local.set({
+        'fkc:list': list,
+        'fkc:settings': { enabled },
+        'fkc:status': { reachable, lastLoadAt: 1, lastLoadOk: true, lastError: null, listUpdatedAt: 1 },
+      });
+    },
+    [list, opts.enabled ?? true, opts.reachable ?? true] as const,
+  );
+}
+
+/** Ждёт, пока данные из расширения дошли до страницы и renderer пропатчил ресурс. */
+export async function waitReady(page: Page, active = true): Promise<void> {
+  await page.waitForFunction(
+    (active) => window.__fkcWebStatus?.tracks === 1 && window.__fkcWebStatus.active === active,
+    active,
+  );
+  await page.waitForFunction(
+    () => (window as unknown as MockWindow).__mockApp?.Resource.prototype.__fkcPatched === true,
+  );
+}
+
+export interface MockWindow {
+  __mockApp: { Resource: { new (): MockResource; prototype: { __fkcPatched?: boolean } } };
+  __mockCalls: { path: string; trackId: string }[];
+}
+export interface MockResource {
+  getFileInfo(p: { trackId: string; quality?: string }): Promise<{ downloadInfo: DownloadInfo }>;
+  getFileInfoBatch(p: { trackIds: string; quality?: string }): Promise<{ downloadInfos: DownloadInfo[] }>;
+}
+export interface DownloadInfo {
+  trackId: string;
+  transport: string;
+  codec: string;
+  urls: string[];
+  key?: string;
 }
 
 export const test = base.extend<
@@ -49,6 +128,8 @@ export const test = base.extend<
       channel: 'chromium',
       args: [`--disable-extensions-except=${EXT_DIR}`, `--load-extension=${EXT_DIR}`],
     });
+    // Настоящий интернет тестам не нужен: всё внешнее либо подменяется в тестах, либо отклоняется.
+    await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort('blockedbyclient'));
     await use(context);
     await context.close();
   },

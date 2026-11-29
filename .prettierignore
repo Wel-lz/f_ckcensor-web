@@ -8,3 +8,4 @@ package-lock.json
 patches/
 tests/fixtures/
 *.md
+tests/e2e/mock/*.js

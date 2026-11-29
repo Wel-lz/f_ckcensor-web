@@ -3,8 +3,18 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  // код апстрима и сборки не линтим (IDEA.md 8)
-  { ignores: ['upstream/', 'dist/', 'dist-test/', 'node_modules/', 'test-results/', 'playwright-report/'] },
+  // код апстрима и сборки не линтим (IDEA.md 8); mock-app.js имитирует чужой код приложения
+  {
+    ignores: [
+      'upstream/',
+      'dist/',
+      'dist-test/',
+      'node_modules/',
+      'test-results/',
+      'playwright-report/',
+      'tests/e2e/mock/*.js',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
@@ -14,6 +24,11 @@ export default tseslint.config(
   {
     files: ['scripts/**/*.mjs', 'tests/**/*.ts', '*.config.{js,ts}'],
     languageOptions: { globals: { ...globals.node } },
+  },
+  {
+    // в тестах `!` после проверок ожиданиями — норма; в коде расширения запрещён
+    files: ['tests/**/*.ts'],
+    rules: { '@typescript-eslint/no-non-null-assertion': 'off' },
   },
   {
     rules: {
