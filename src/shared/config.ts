@@ -18,5 +18,23 @@ export const FETCH_ALLOWED_HOSTS = ['raw.githubusercontent.com', 'api.github.com
 /** host_permissions манифеста (ADR-013). Тест сверяет манифест с этим списком. */
 export const HOST_PERMISSIONS = ['https://raw.githubusercontent.com/*', 'https://api.github.com/*'] as const;
 
+/** Как часто SW перезагружает базу (минуты; SYNC_MS апстрима). */
+export const SYNC_MINUTES = 10;
+
+/** Как часто перепроверять хранилище после ошибки (минуты; RECHECK_MS апстрима). */
+export const RECHECK_MINUTES = 1;
+
+/** Предел размера файла, который мост скачивает для страницы (байты). */
+export const FETCH_MAX_BYTES = 64 * 1024 * 1024;
+
+/** Таймаут скачивания через мост (мс). */
+export const FETCH_TIMEOUT_MS = 60_000;
+
+/** Сколько скачанных замен держать в памяти вкладки как blob: (остальные освобождаются). */
+export const MEDIA_CACHE_MAX = 12;
+
+/** Как часто забирать события из renderer (__fkcTake), мс — APP_SYNC_MS апстрима. */
+export const TAKE_INTERVAL_MS = 2000;
+
 /** permissions манифеста (ADR-013). */
 export const PERMISSIONS = ['storage', 'alarms'] as const;

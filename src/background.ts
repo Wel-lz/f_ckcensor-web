@@ -1,33 +1,212 @@
-// Background service worker. Этап 2 — каркас: отвечает мосту на hello.
-// На этапе 3 здесь появятся загрузка базы замен, chrome.alarms, reachable и blob-мост (ADR-006).
+// Background service worker — порт main-части апстрима (ADR-001):
+// загрузка базы замен (loadList / startSyncLoop), reachable (checkUrl / перепроверка),
+// приём событий из страницы (takeFromRenderers). Данные в страницу уходят через chrome.storage:
+// мост читает их сам (src/content/bridge.ts).
 
 import { ext } from './shared/browser';
-import { PAGE_ORIGIN } from './shared/config';
-import { parseSwRequest, type SwHelloResponse } from './shared/protocol';
+import { PAGE_ORIGIN, RECHECK_MINUTES, SYNC_MINUTES } from './shared/config';
+import {
+  parseSwRequest,
+  type SwHelloResponse,
+  type SwReloadResponse,
+  type SwRequest,
+  type TakeEvent,
+} from './shared/protocol';
+import { DEFAULT_STATUS, KEYS, type HistoryEvent, type LikeOp, type Status, type StoredList } from './shared/state';
+import { loadList, type ListHead, type LoaderDeps } from './sw/loader';
 
 /** true только в тестовой сборке (npm run build:test); в продакшене esbuild вырезает ветку. */
 declare const __TEST__: boolean;
 
-function senderAllowed(sender: chrome.runtime.MessageSender): boolean {
-  if (sender.id !== ext.runtime.id) return false;
-  const url = sender.url ?? sender.tab?.url;
-  if (!url) return false;
+const HISTORY_MAX = 50;
+const LIKE_OPS_MAX = 1000;
+const ALARM_SYNC = 'sync';
+const ALARM_RECHECK = 'recheck';
+
+const log = (...a: unknown[]) => console.log('[FckCensor Web]', ...a);
+
+// ---------- хранилище ----------
+
+async function get<T>(key: string, fallback: T): Promise<T> {
+  const r = await ext.storage.local.get(key);
+  return (r[key] as T | undefined) ?? fallback;
+}
+const set = (key: string, value: unknown) => ext.storage.local.set({ [key]: value });
+
+async function patchStatus(p: Partial<Status>): Promise<Status> {
+  const st = { ...(await get(KEYS.status, DEFAULT_STATUS)), ...p };
+  await set(KEYS.status, st);
+  return st;
+}
+
+const deps: LoaderDeps = {
+  fetch: (input, init) => fetch(input, init),
+  getHead: () => get<ListHead | null>(KEYS.listHead, null),
+  setHead: (h) => set(KEYS.listHead, h),
+  now: () => Date.now(),
+};
+
+// ---------- база замен ----------
+
+let loading: Promise<SwReloadResponse> | null = null;
+
+/** Загрузить базу; параллельные вызовы ждут одну загрузку. */
+function reload(fresh: boolean): Promise<SwReloadResponse> {
+  loading ??= (async (): Promise<SwReloadResponse> => {
+    try {
+      const prev = await get<StoredList | null>(KEYS.list, null);
+      const r = await loadList(fresh, prev, deps);
+      const now = Date.now();
+      if (!r.ok) {
+        log('база не обновлена:', r.error);
+        await patchStatus({ lastLoadAt: now, lastLoadOk: false, lastError: r.error });
+        return { type: 'reload', ok: false, error: r.error };
+      }
+      if (r.changed) {
+        await set(KEYS.list, r.list);
+        log(
+          'база загружена: треков',
+          r.list.count,
+          r.list.sha ? '· коммит ' + r.list.sha.slice(0, 7) : '· по адресу ветки',
+        );
+      }
+      await patchStatus({
+        lastLoadAt: now,
+        lastLoadOk: true,
+        lastError: null,
+        ...(r.changed ? { listUpdatedAt: now } : {}),
+      });
+      return { type: 'reload', ok: true, error: null };
+    } finally {
+      loading = null;
+    }
+  })();
+  return loading;
+}
+
+// ---------- доступность хранилища (checkUrl апстрима) ----------
+
+async function headOk(url: string): Promise<boolean> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const u = new URL(url);
-    if (u.origin === PAGE_ORIGIN) return true;
-    return __TEST__ && u.protocol === 'http:' && u.hostname === '127.0.0.1';
+    const r = await fetch(url, { method: 'HEAD', credentials: 'omit', cache: 'no-store', signal: ctrl.signal });
+    return r.status < 400;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function markUnreachable(): Promise<void> {
+  const st = await get(KEYS.status, DEFAULT_STATUS);
+  if (!st.reachable) return;
+  await patchStatus({ reachable: false });
+  await ext.alarms.create(ALARM_RECHECK, { periodInMinutes: RECHECK_MINUTES });
+  log('хранилище замен недоступно — подмена приостановлена до перепроверки');
+}
+
+/** После ошибки периодически проверяем, не ожило ли хранилище. */
+async function recheck(): Promise<void> {
+  const list = await get<StoredList | null>(KEYS.list, null);
+  const sample = list && Object.values(list.replacements)[0];
+  if (!sample || !(await headOk(sample.url))) return;
+  await patchStatus({ reachable: true });
+  await ext.alarms.clear(ALARM_RECHECK);
+  log('хранилище замен снова доступно');
+}
+
+// ---------- события из страницы ----------
+
+async function onTake(events: TakeEvent[], likeOps: LikeOp[]): Promise<void> {
+  if (events.length) {
+    const now = Date.now();
+    const add: HistoryEvent[] = events.map((e) => ({
+      trackId: e.trackId,
+      title: e.title,
+      artist: e.artist,
+      local: e.url === 'local',
+      at: now,
+    }));
+    const hist = await get<HistoryEvent[]>(KEYS.history, []);
+    await set(KEYS.history, [...add.reverse(), ...hist].slice(0, HISTORY_MAX));
+  }
+  if (likeOps.length) {
+    const pending = await get<LikeOp[]>(KEYS.likeOps, []);
+    await set(KEYS.likeOps, [...pending, ...likeOps].slice(-LIKE_OPS_MAX));
+  }
+}
+
+// ---------- отправители ----------
+
+type SenderKind = 'page' | 'extension' | null;
+
+function senderKind(sender: chrome.runtime.MessageSender): SenderKind {
+  if (sender.id !== ext.runtime.id) return null;
+  const url = sender.url ?? sender.tab?.url;
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    if (u.origin === new URL(ext.runtime.getURL('/')).origin && !sender.tab) return 'extension';
+    if (u.origin === PAGE_ORIGIN) return 'page';
+    if (__TEST__ && u.protocol === 'http:' && u.hostname === '127.0.0.1') return 'page';
+  } catch {
+    /* некорректный адрес — отказ ниже */
+  }
+  return null;
+}
+
+/** Какие запросы разрешены какому отправителю. */
+const ALLOWED: Record<Exclude<SenderKind, null>, ReadonlySet<SwRequest['type']>> = {
+  page: new Set(['hello', 'media-result', 'take']),
+  extension: new Set(['hello', 'reload']),
+};
+
+async function handle(req: SwRequest): Promise<unknown> {
+  switch (req.type) {
+    case 'hello':
+      return { type: 'hello', version: ext.runtime.getManifest().version } satisfies SwHelloResponse;
+    case 'reload':
+      return reload(true);
+    case 'media-result':
+      if (!req.ok) await markUnreachable();
+      return null;
+    case 'take':
+      await onTake(req.events, req.likeOps);
+      return null;
   }
 }
 
 ext.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
-  if (!senderAllowed(sender)) return false;
-  const req = parseSwRequest(raw);
-  if (!req) return false;
-  if (req.type === 'hello') {
-    const res: SwHelloResponse = { type: 'hello', version: ext.runtime.getManifest().version };
-    sendResponse(res);
-  }
-  return false;
+  const kind = senderKind(sender);
+  const req = kind ? parseSwRequest(raw) : null;
+  if (!kind || !req || !ALLOWED[kind].has(req.type)) return false;
+  handle(req).then(sendResponse, (e: unknown) => {
+    log('ошибка обработки', req.type, e instanceof Error ? e.message : e);
+    sendResponse(null);
+  });
+  return true; // ответ асинхронный
 });
+
+// ---------- расписание ----------
+
+ext.alarms.onAlarm.addListener((a) => {
+  if (a.name === ALARM_SYNC) void reload(false);
+  else if (a.name === ALARM_RECHECK) void recheck();
+});
+
+async function boot(fresh: boolean): Promise<void> {
+  if (!(await ext.alarms.get(ALARM_SYNC))) {
+    await ext.alarms.create(ALARM_SYNC, { periodInMinutes: SYNC_MINUTES });
+  }
+  // В тестовой сборке база в хранилище кладётся тестом: настоящий GitHub не трогаем.
+  if (__TEST__) return;
+  // При запуске — в обход кэша CDN: иначе до 5 минут после публикации приходит прежний список.
+  if (fresh || !(await get<StoredList | null>(KEYS.list, null))) await reload(true);
+}
+
+ext.runtime.onInstalled.addListener(() => void boot(true));
+ext.runtime.onStartup.addListener(() => void boot(true));
+// SW просыпается и без этих событий (сообщение, будильник): убеждаемся, что расписание и база на месте.
+void boot(false);
