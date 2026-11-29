@@ -6,10 +6,33 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <h1>FckCensor Web</h1>
-    <p class="muted">Неофициальный веб-порт F_ckCensor</p>
-    <p>Версия: <span id="version">—</span></p>
-    <p class="muted">Каркас (этап 2): подмена ещё не работает.</p>
+    <header>
+      <div>
+        <h1>FckCensor Web</h1>
+        <p class="muted">Неофициальный веб-порт F_ckCensor · <span id="version">—</span></p>
+      </div>
+      <label class="switch" title="Подмена: вкл/пауза">
+        <input type="checkbox" id="enabled" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <p id="state" class="state">—</p>
+
+    <dl>
+      <dt>Треков в базе</dt>
+      <dd id="count">—</dd>
+      <dt>Хранилище замен</dt>
+      <dd id="reachable">—</dd>
+      <dt>База обновлена</dt>
+      <dd id="updated">—</dd>
+      <dt>Последняя проверка</dt>
+      <dd id="checked">—</dd>
+    </dl>
+    <p id="error" class="error" hidden></p>
+
+    <button id="reload" type="button">Обновить базу</button>
+
     <script src="popup.js"></script>
   </body>
 </html>
