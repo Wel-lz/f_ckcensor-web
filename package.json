@@ -1,0 +1,37 @@
+{
+  "name": "fckcensor-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Неофициальный веб-порт F_ckCensor для music.yandex.ru (браузерное расширение MV3)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "extract": "node scripts/extract-upstream.mjs",
+    "build": "node scripts/build.mjs",
+    "build:test": "node scripts/build.mjs --test",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:e2e": "npm run build:test && playwright test",
+    "check:security": "node scripts/check-security.mjs",
+    "ci": "npm run lint && npm run typecheck && npm test && npm run build && npm run check:security && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "@types/chrome": "^0.3.9",
+    "@types/node": "^26.6.11",
+    "diff": "^9.0.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

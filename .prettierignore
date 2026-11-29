@@ -1,0 +1,10 @@
+upstream/
+dist/
+dist-test/
+node_modules/
+test-results/
+playwright-report/
+package-lock.json
+patches/
+tests/fixtures/
+*.md
