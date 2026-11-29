@@ -1,0 +1,19 @@
+node_modules/
+dist/
+dist-test/
+artifacts/
+coverage/
+test-results/
+playwright-report/
+.playwright-profile/
+# никогда не коммитим: профили браузера, storageState, HAR, аудио, секреты
+*.har
+storageState*.json
+.auth/
+*.mp3
+*.m4a
+*.flac
+.env
+.env.*
+# локальные файлы Claude Code
+.claude/
