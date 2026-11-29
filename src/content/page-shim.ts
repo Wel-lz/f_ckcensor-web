@@ -1,34 +1,226 @@
 // Content script в MAIN world, выполняется ДО renderer-части апстрима (порядок в manifest.json).
-// Этап 2 — каркас: рукопожатие с мостом и статус для диагностики.
-// На этапе 3: приём данных (window.__fkCensor*), опрос __fkcTake, обёртка fetch для GitHub (ADR-006).
+//
+// • Данные из моста → глобальные переменные контракта апстрима (IDEA.md 3.3):
+//   __fkCensorReplacements, __fkCensorMeta, __fkCensorEnabled, __fkCensorActive, затем __fkcBadgesRefresh().
+// • window.__fkcResolveMedia(url) → blob: (патч 003, ADR-006): CSP страницы не пускает GitHub в media-src.
+// • Обёртка window.fetch для https://raw.githubusercontent.com/ (тексты, обложки): запрос идёт через мост.
+//   Ставится раньше renderer, поэтому его собственная обёртка fetch вызывает нашу как «оригинальную».
+// • Раз в TAKE_INTERVAL_MS забирает события у renderer (__fkcTake) и передаёт мосту (takeFromRenderers).
 
-import { CHANNEL, PROTOCOL_VERSION, parseBridgeMessage, type PageMessage } from '../shared/protocol';
+import { MEDIA_CACHE_MAX, TAKE_INTERVAL_MS } from '../shared/config';
+import {
+  CHANNEL,
+  PROTOCOL_VERSION,
+  isAllowedFetchUrl,
+  isRecord,
+  parseBridgeMessage,
+  type FetchKind,
+  type PageMessage,
+  type TakeEvent,
+} from '../shared/protocol';
 
 /** Статус порта, виден странице: только безопасные для показа поля, без данных пользователя. */
 interface WebStatus {
   shim: true;
   bridge: boolean;
   extVersion: string | null;
+  tracks: number;
+  enabled: boolean;
+  active: boolean;
+}
+
+interface UpstreamWindow {
+  __fkCensorReplacements?: unknown;
+  __fkCensorMeta?: unknown;
+  __fkCensorEnabled?: boolean;
+  __fkCensorActive?: boolean;
+  __fkcBadgesRefresh?: () => void;
+  __fkcTake?: () => unknown;
+  __fkcResolveMedia?: (url: string) => Promise<string>;
 }
 
 declare global {
-  interface Window {
+  interface Window extends UpstreamWindow {
     __fkcWebStatus?: Readonly<WebStatus>;
   }
 }
 
-function setStatus(s: WebStatus): void {
-  window.__fkcWebStatus = Object.freeze(s);
+const TAG = '[FckCensor Web]';
+const REQUEST_TIMEOUT_MS = 70_000;
+
+let status: WebStatus = { shim: true, bridge: false, extVersion: null, tracks: 0, enabled: false, active: false };
+function setStatus(p: Partial<WebStatus>): void {
+  status = { ...status, ...p, shim: true };
+  window.__fkcWebStatus = Object.freeze({ ...status });
+}
+setStatus({});
+
+type Distribute<T> = T extends unknown ? Omit<T, 'channel' | 'v' | 'from'> : never;
+function post(msg: Distribute<PageMessage>): void {
+  window.postMessage({ channel: CHANNEL, v: PROTOCOL_VERSION, from: 'page', ...msg }, location.origin);
 }
 
-setStatus({ shim: true, bridge: false, extVersion: null });
+const refreshBadges = () => {
+  try {
+    window.__fkcBadgesRefresh?.();
+  } catch {
+    /* renderer ещё не готов */
+  }
+};
+
+// ---------- запросы через мост ----------
+
+interface Fetched {
+  status: number;
+  contentType: string;
+  body: ArrayBuffer;
+}
+
+let nextId = 1;
+const pending = new Map<number, { resolve: (f: Fetched) => void; reject: (e: Error) => void; timer: number }>();
+
+function bridgeFetch(url: string, kind: FetchKind): Promise<Fetched> {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = window.setTimeout(() => {
+      pending.delete(id);
+      reject(new Error('мост не ответил'));
+    }, REQUEST_TIMEOUT_MS);
+    pending.set(id, { resolve, reject, timer });
+    post({ type: 'fetch', id, url, kind });
+  });
+}
+
+// ---------- сообщения моста ----------
 
 window.addEventListener('message', (event: MessageEvent<unknown>) => {
   if (event.source !== window || event.origin !== location.origin) return;
   const msg = parseBridgeMessage(event.data);
   if (!msg) return;
-  if (msg.type === 'ready') setStatus({ shim: true, bridge: true, extVersion: msg.extVersion });
+  switch (msg.type) {
+    case 'ready':
+      setStatus({ bridge: true, extVersion: msg.extVersion });
+      break;
+    case 'data':
+      window.__fkCensorReplacements = msg.data.replacements;
+      window.__fkCensorMeta = msg.data.meta;
+      setStatus({ bridge: true, tracks: Object.keys(msg.data.replacements).length });
+      refreshBadges();
+      break;
+    case 'state':
+      window.__fkCensorEnabled = msg.enabled;
+      window.__fkCensorActive = msg.active;
+      setStatus({ bridge: true, enabled: msg.enabled, active: msg.active });
+      refreshBadges();
+      break;
+    case 'fetch-result': {
+      const p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      window.clearTimeout(p.timer);
+      if (msg.ok) p.resolve({ status: msg.status, contentType: msg.contentType, body: msg.body });
+      else p.reject(new Error(msg.error));
+      break;
+    }
+  }
 });
 
-const hello: PageMessage = { channel: CHANNEL, v: PROTOCOL_VERSION, from: 'page', type: 'hello' };
-window.postMessage(hello, location.origin);
+// ---------- звук: адрес замены → blob: ----------
+
+/** remote → blob: (LRU; вытесненные освобождаются). */
+const mediaCache = new Map<string, string>();
+const mediaInflight = new Map<string, Promise<string>>();
+/** blob: → remote — чтобы события «замена играет» несли настоящий адрес (храним дольше кэша). */
+const blobToRemote = new Map<string, string>();
+
+function remember(remote: string, blobUrl: string): void {
+  mediaCache.set(remote, blobUrl);
+  blobToRemote.set(blobUrl, remote);
+  while (mediaCache.size > MEDIA_CACHE_MAX) {
+    const [oldRemote, oldBlob] = mediaCache.entries().next().value as [string, string];
+    mediaCache.delete(oldRemote);
+    URL.revokeObjectURL(oldBlob);
+  }
+  while (blobToRemote.size > 200) blobToRemote.delete(blobToRemote.keys().next().value as string);
+}
+
+async function resolveMedia(url: string): Promise<string> {
+  // свои файлы пользователя (blob:) и всё, что не с GitHub, — как есть
+  if (!isAllowedFetchUrl(url)) return url;
+  const hit = mediaCache.get(url);
+  if (hit) {
+    mediaCache.delete(url); // освежаем позицию в LRU
+    mediaCache.set(url, hit);
+    return hit;
+  }
+  let p = mediaInflight.get(url);
+  if (!p) {
+    p = (async () => {
+      const f = await bridgeFetch(url, 'media');
+      if (f.status >= 400) throw new Error('HTTP ' + f.status);
+      const type = f.contentType.startsWith('audio/') ? f.contentType : 'audio/mpeg';
+      const blobUrl = URL.createObjectURL(new Blob([f.body], { type }));
+      remember(url, blobUrl);
+      return blobUrl;
+    })().finally(() => mediaInflight.delete(url));
+    mediaInflight.set(url, p);
+  }
+  return p;
+}
+
+Object.defineProperty(window, '__fkcResolveMedia', { value: resolveMedia, writable: false, configurable: false });
+
+// ---------- fetch для GitHub-ресурсов ----------
+
+const origFetch = window.fetch;
+window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    if (method === 'GET' && isAllowedFetchUrl(url)) {
+      return bridgeFetch(url, 'data').then(
+        (f) =>
+          new Response(f.status === 204 || f.status === 304 ? null : f.body, {
+            status: f.status >= 200 && f.status <= 599 ? f.status : 502,
+            headers: f.contentType ? { 'content-type': f.contentType } : {},
+          }),
+        (e: unknown) => Promise.reject(new TypeError('Failed to fetch: ' + (e instanceof Error ? e.message : ''))),
+      );
+    }
+  } catch {
+    /* не наш случай — отдаём оригиналу */
+  }
+  return origFetch.call(this, input, init);
+};
+
+// ---------- события renderer → расширение ----------
+
+function toTakeEvent(e: unknown): TakeEvent | null {
+  if (!isRecord(e) || typeof e.url !== 'string') return null;
+  const trackId = typeof e.trackId === 'number' || typeof e.trackId === 'string' ? String(e.trackId) : '';
+  if (!trackId) return null;
+  const remote = blobToRemote.get(e.url);
+  const url = remote ?? (e.url.startsWith('blob:') ? 'local' : isAllowedFetchUrl(e.url) ? e.url : null);
+  if (!url) return null;
+  return { trackId, url, title: String(e.title ?? ''), artist: String(e.artist ?? '') };
+}
+
+window.setInterval(() => {
+  const take = window.__fkcTake;
+  if (typeof take !== 'function') return;
+  let r: unknown;
+  try {
+    r = take();
+  } catch (e) {
+    console.error(TAG, '__fkcTake:', e instanceof Error ? e.message : e);
+    return;
+  }
+  if (!isRecord(r)) return;
+  // reports (жалобы) сознательно отбрасываются: отправка выключена (ADR-008); nowPlaying — этап 5
+  const events = (Array.isArray(r.events) ? r.events : []).map(toTakeEvent).filter((x) => x !== null);
+  const likeOps = Array.isArray(r.likeOps) ? r.likeOps : [];
+  if (events.length || likeOps.length)
+    post({ type: 'take', events: events.slice(0, 100), likeOps: likeOps.slice(0, 200) });
+}, TAKE_INTERVAL_MS);
+
+post({ type: 'hello' });
