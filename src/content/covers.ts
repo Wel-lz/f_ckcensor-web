@@ -68,7 +68,7 @@ export function installCovers(fetchImage: ImageFetcher): void {
       (blobUrl) => {
         if (img.getAttribute(ORIGIN_ATTR) === url) setSrc.call(img, blobUrl);
       },
-      (e: unknown) => console.warn('[FckCensor Web] обложка не скачалась:', e instanceof Error ? e.message : e),
+      (e: unknown) => console.warn('[F_ckCensor Web] обложка не скачалась:', e instanceof Error ? e.message : e),
     );
   }
 

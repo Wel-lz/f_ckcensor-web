@@ -50,3 +50,9 @@ export const START_GATE_MS = 1500;
  * отклоняет любые запросы страницы к этим хостам, даже если в новой версии апстрима появится другой путь.
  */
 export const BLOCKED_HOST_SUFFIXES = ['.supabase.co'] as const;
+
+/** Оригинальный проект (атрибуция в popup, IDEA.md 8). */
+export const UPSTREAM_URL = 'https://github.com/S4YN3X/F_ckCensor';
+
+/** Сколько последних замен показывает popup. */
+export const POPUP_HISTORY_SHOWN = 8;

@@ -176,6 +176,6 @@ void (async () => {
     extVersion = res.version;
     post({ type: 'ready', extVersion });
   } catch (e) {
-    console.error('[FckCensor Web] мост: SW не отвечает:', e instanceof Error ? e.message : e);
+    console.error('[F_ckCensor Web] мост: SW не отвечает:', e instanceof Error ? e.message : e);
   }
 })();

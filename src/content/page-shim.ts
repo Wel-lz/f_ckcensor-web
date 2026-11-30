@@ -52,7 +52,7 @@ declare global {
   }
 }
 
-const TAG = '[FckCensor Web]';
+const TAG = '[F_ckCensor Web]';
 const REQUEST_TIMEOUT_MS = 70_000;
 
 let status: WebStatus = { shim: true, bridge: false, extVersion: null, tracks: 0, enabled: false, active: false };

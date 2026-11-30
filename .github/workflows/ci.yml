@@ -48,7 +48,7 @@ jobs:
       - name: Артефакт сборки
         uses: actions/upload-artifact@v7
         with:
-          name: fckcensor-web-dist
+          name: f_ckcensor-web-dist
           path: dist/
           retention-days: 14
 

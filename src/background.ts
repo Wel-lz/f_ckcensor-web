@@ -12,18 +12,29 @@ import {
   type SwRequest,
   type TakeEvent,
 } from './shared/protocol';
-import { DEFAULT_STATUS, KEYS, type HistoryEvent, type LikeOp, type Status, type StoredList } from './shared/state';
+import { ICON_SIZES, iconPath } from './shared/icon';
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_STATUS,
+  KEYS,
+  stateInfo,
+  type HistoryEvent,
+  type LikeOp,
+  type Settings,
+  type Status,
+  type StoredList,
+} from './shared/state';
+import { mergeHistory } from './sw/history';
 import { loadList, type ListHead, type LoaderDeps } from './sw/loader';
 
 /** true только в тестовой сборке (npm run build:test); в продакшене esbuild вырезает ветку. */
 declare const __TEST__: boolean;
 
-const HISTORY_MAX = 50;
 const LIKE_OPS_MAX = 1000;
 const ALARM_SYNC = 'sync';
 const ALARM_RECHECK = 'recheck';
 
-const log = (...a: unknown[]) => console.log('[FckCensor Web]', ...a);
+const log = (...a: unknown[]) => console.log('[F_ckCensor Web]', ...a);
 
 // ---------- хранилище ----------
 
@@ -117,20 +128,43 @@ async function recheck(): Promise<void> {
   log('хранилище замен снова доступно');
 }
 
+// ---------- иконка: цвет по состоянию (ADR-017) ----------
+
+/** Есть ли база: саму базу (мегабайты) читаем один раз за жизнь SW, дальше — по storage.onChanged. */
+let hasList: boolean | null = null;
+
+async function applyIcon(): Promise<void> {
+  const r = await ext.storage.local.get([KEYS.settings, KEYS.status, ...(hasList === null ? [KEYS.list] : [])]);
+  if (hasList === null) hasList = !!r[KEYS.list];
+  const settings: Settings = { ...DEFAULT_SETTINGS, ...(r[KEYS.settings] as Partial<Settings> | undefined) };
+  const status: Status = { ...DEFAULT_STATUS, ...(r[KEYS.status] as Partial<Status> | undefined) };
+  const info = stateInfo(settings, status, hasList);
+  await ext.action.setIcon({ path: Object.fromEntries(ICON_SIZES.map((sz) => [sz, iconPath(info.state, sz)])) });
+  await ext.action.setTitle({ title: 'F_ckCensor Web — ' + info.title.toLowerCase() });
+}
+
+/**
+ * Обновления иконки идут строго по очереди, и каждое читает хранилище заново. Иначе запоздавшее обновление
+ * со старым снимком (например, с запуска SW, пока база ещё не записана) перетирает свежее.
+ */
+let iconQueue: Promise<void> = Promise.resolve();
+function updateIcon(): Promise<void> {
+  iconQueue = iconQueue.then(applyIcon).catch((e: unknown) => log('иконка:', e instanceof Error ? e.message : e));
+  return iconQueue;
+}
+
+ext.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (KEYS.list in changes) hasList = !!changes[KEYS.list]?.newValue;
+  if (KEYS.list in changes || KEYS.settings in changes || KEYS.status in changes) void updateIcon();
+});
+
 // ---------- события из страницы ----------
 
 async function onTake(events: TakeEvent[], likeOps: LikeOp[]): Promise<void> {
   if (events.length) {
-    const now = Date.now();
-    const add: HistoryEvent[] = events.map((e) => ({
-      trackId: e.trackId,
-      title: e.title,
-      artist: e.artist,
-      local: e.url === 'local',
-      at: now,
-    }));
     const hist = await get<HistoryEvent[]>(KEYS.history, []);
-    await set(KEYS.history, [...add.reverse(), ...hist].slice(0, HISTORY_MAX));
+    await set(KEYS.history, mergeHistory(hist, events, Date.now()));
   }
   if (likeOps.length) {
     const pending = await get<LikeOp[]>(KEYS.likeOps, []);
@@ -197,6 +231,7 @@ ext.alarms.onAlarm.addListener((a) => {
 });
 
 async function boot(fresh: boolean): Promise<void> {
+  await updateIcon();
   if (!(await ext.alarms.get(ALARM_SYNC))) {
     await ext.alarms.create(ALARM_SYNC, { periodInMinutes: SYNC_MINUTES });
   }
