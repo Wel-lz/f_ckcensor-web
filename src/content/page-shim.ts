@@ -8,6 +8,7 @@
 // • Раз в TAKE_INTERVAL_MS забирает события у renderer (__fkcTake) и передаёт мосту (takeFromRenderers).
 
 import { MEDIA_CACHE_MAX, TAKE_INTERVAL_MS } from '../shared/config';
+import { installDiag } from './diag';
 import {
   CHANNEL,
   PROTOCOL_VERSION,
@@ -169,6 +170,10 @@ async function resolveMedia(url: string): Promise<string> {
 }
 
 Object.defineProperty(window, '__fkcResolveMedia', { value: resolveMedia, writable: false, configurable: false });
+
+// ---------- диагностика: самый внутренний слой fetch/XHR/Response ----------
+
+installDiag();
 
 // ---------- fetch для GitHub-ресурсов ----------
 
