@@ -1,0 +1,32 @@
+# Зачем: веб-клиент авторизуется cookie, заголовка authorization нет. Заголовки клиента запоминаем
+# по x-yandex-music-client (+ multi-auth-user-id), а свои запросы к API шлём с credentials:include,
+# иначе они уйдут без cookie. Запросы идут только на API_PREFIX (ADR-008). ADR-007.
+--- a/renderer.js
++++ b/renderer.js
+@@ -652,7 +652,7 @@
+     // Свои запросы к API идут с теми же заголовками, что и запросы клиента (вход пользователя,
+     // версия клиента): без входа API помечает треки недоступными. Заголовки берём из запросов
+     // самого клиента; токен уходит только в API Яндекс Музыки, как и у клиента.
+-    const API_HEADERS = ['authorization', 'x-yandex-music-client', 'x-yandex-music-device', 'accept-language'];
++    const API_HEADERS = ['authorization', 'x-yandex-music-client', 'x-yandex-music-device', 'x-yandex-music-multi-auth-user-id', 'accept-language'];
+     if (!window.__fkcFetchPatched) {
+         window.__fkcFetchPatched = true;
+         const origFetch = window.fetch;
+@@ -661,7 +661,7 @@
+                 const url = typeof input === 'string' ? input : input && input.url;
+                 if (typeof url === 'string' && url.startsWith(API_PREFIX)) {
+                     const h = new Headers((input instanceof Request ? input.headers : null) || (init && init.headers) || {});
+-                    if (h.has('authorization')) {
++                    if (h.has('authorization') || h.has('x-yandex-music-client')) {
+                         const keep = {};
+                         for (const k of API_HEADERS) if (h.has(k)) keep[k] = h.get(k);
+                         window.__fkcApiHeaders = keep;
+@@ -738,7 +738,7 @@
+     function apiFetch(path, init) {
+         // заголовки авторизации клиента и, поверх, заголовки самого запроса (например, content-type)
+         const headers = Object.assign({}, window.__fkcApiHeaders || {}, init && init.headers);
+-        return fetch(API_PREFIX + path, Object.assign({}, init, { headers }));
++        return fetch(API_PREFIX + path, Object.assign({ credentials: 'include' }, init, { headers }));
+     }
+ 
+     // API Яндекс Музыки отдаёт и удалённые треки; ответ тоже пройдёт через подмену

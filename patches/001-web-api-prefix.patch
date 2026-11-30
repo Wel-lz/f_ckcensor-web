@@ -1,0 +1,14 @@
+# Зачем: веб-клиент music.yandex.ru ходит в https://api.music.yandex.ru/, а не в api.music.yandex.net
+# (десктоп). Без этого не срабатывает ни один перехват API: метаданные, удалённые треки, тексты, лайки.
+# См. docs/RECON.md §3a, docs/DECISIONS.md ADR-007. Кандидат в PR апстриму (выбор хоста по клиенту).
+--- a/renderer.js
++++ b/renderer.js
+@@ -109,7 +109,7 @@
+ 
+ 
+     // ---- Подмена метаданных: каждый ответ api.music.yandex.net проходит через Response.json ----
+-    const API_PREFIX = 'https://api.music.yandex.net/';
++    const API_PREFIX = 'https://api.music.yandex.ru/';
+     // Ответ API бывает в обёртке { invocationInfo, result } (свои запросы) и без неё (запросы клиента)
+     const resultOf = (data) => (data && typeof data === 'object' && !Array.isArray(data) && data.result !== undefined ? data.result : data);
+     const RKN_DISCLAIMER = '65256e7f0ec8594f3459e3fa';

@@ -1,0 +1,58 @@
+# Зачем: CSP music.yandex.ru (media-src) не пускает raw.githubusercontent.com, но разрешает blob:.
+# Адрес замены превращается в blob: через расширение — window.__fkcResolveMedia из page-shim
+# (расширение скачивает файл и отдаёт байты странице). Не скачалось — играет оригинал Яндекса,
+# а не тишина. Свои файлы пользователя уже blob: и проходят без изменений. ADR-006.
+# Кандидат в PR апстриму: точка расширения «резолвер адреса звука» (на десктопе — адрес как есть).
+--- a/renderer.js
++++ b/renderer.js
+@@ -3539,6 +3539,14 @@
+     // Ответ: { downloadInfo | fileInfo: { trackId, codec, transport, key, urls, url, ... } }
+     // (в пакетном запросе — downloadInfos | fileInfos). Для треков из списка подставляем
+     // свой mp3 без шифрования: transport "raw", без key.
++    // Веб-порт: адрес замены → адрес, который страница может играть (blob: из расширения)
++    async function resolveAudio(trackId, url) {
++        const r = window.__fkcResolveMedia;
++        if (typeof r !== 'function') return url;
++        try { return await r(url); }
++        catch (e) { console.error('[F_ckCensor] замена не скачалась:', trackId, e && e.message); return null; }
++    }
++
+     function makeDownloadInfo(base, trackId, url, quality) {
+         const di = Object.assign({}, base && !('error' in base) ? base : {});
+         delete di.key;
+@@ -3624,8 +3632,8 @@
+         const origSingle = proto.getFileInfo;
+         proto.getFileInfo = async function(params, ...rest) {
+             const trackId = params && params.trackId;
+-            const url = getReplacementUrl(trackId);
+-            if (!url) return origSingle.call(this, params, ...rest);
++            const remote = getReplacementUrl(trackId);
++            if (!remote) return origSingle.call(this, params, ...rest);
+ 
+             // Сначала настоящий ответ: из него берём остальные поля. Если трек недоступен
+             // или запрос упал — собираем ответ сами. Свой трек сервер не знает — его не спрашиваем.
+@@ -3633,6 +3641,11 @@
+             if (!isCustomId(trackId)) {
+                 try { res = await origSingle.call(this, params, ...rest); } catch(_) {}
+             }
++            const url = await resolveAudio(trackId, remote);
++            if (!url) {
++                if (res) return res;
++                return origSingle.call(this, params, ...rest);
++            }
+             preloaded.delete(String(trackId));
+             noteReplaced(trackId, url);
+             if (res) {
+@@ -3667,8 +3680,10 @@
+                 res = res || {};
+                 const field = 'fileInfos' in res ? 'fileInfos' : 'downloadInfos';
+                 const list = Array.isArray(res[field]) ? res[field].slice() : [];
+-                for (const id of hits) {
+-                    const url = getReplacementUrl(id);
++                const resolved = await Promise.all(hits.map((id) => resolveAudio(id, getReplacementUrl(id))));
++                for (const [n, id] of hits.entries()) {
++                    const url = resolved[n];
++                    if (!url) continue;
+                     const i = list.findIndex((d) => d && String(d.trackId) === id);
+                     const di = makeDownloadInfo(i >= 0 ? list[i] : null, id, url, params.quality);
+                     if (i >= 0) list[i] = di; else list.push(di);

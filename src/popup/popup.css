@@ -1,21 +1,119 @@
 :root {
   color-scheme: light dark;
+  --muted: #6b6b6b;
+  --ok: #1a7f37;
+  --warn: #b35900;
+  --accent: #ffcc00;
   font-family: system-ui, sans-serif;
   font-size: 14px;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root {
+    --muted: #a0a0a0;
+    --ok: #4ac26b;
+    --warn: #f0a050;
+  }
+}
+
 body {
   margin: 0;
-  padding: 12px 16px;
-  min-width: 260px;
+  padding: 12px 16px 16px;
+  width: 300px;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
 }
 
 h1 {
   font-size: 16px;
-  margin: 0 0 4px;
+  margin: 0 0 2px;
 }
 
 .muted {
-  opacity: 0.7;
-  margin: 0 0 8px;
+  color: var(--muted);
+  margin: 0;
+  font-size: 12px;
+}
+
+.state {
+  margin: 12px 0 8px;
+  font-weight: 600;
+}
+.state.ok {
+  color: var(--ok);
+}
+.state.warn {
+  color: var(--warn);
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0 0 12px;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  margin: 0;
+  text-align: right;
+}
+
+.error {
+  color: var(--warn);
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+
+button {
+  width: 100%;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  flex: none;
+}
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.slider {
+  position: absolute;
+  inset: 0;
+  background: #999;
+  border-radius: 11px;
+  transition: background 0.15s;
+  cursor: pointer;
+}
+.slider::before {
+  content: '';
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  left: 3px;
+  top: 3px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+.switch input:checked + .slider {
+  background: var(--accent);
+}
+.switch input:checked + .slider::before {
+  transform: translateX(18px);
+}
+.switch input:focus-visible + .slider {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
