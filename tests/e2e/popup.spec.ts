@@ -67,6 +67,13 @@ test('GitHub недоступен: янтарное состояние; исто
   await page.locator('#recent summary').click();
   await expect(page.locator('#history-empty')).toBeVisible();
   await expect(page.locator('#clear')).toBeHidden();
+  await expect(page.locator('#history-head')).toBeHidden();
+  // подсказка не наезжает на заголовок: она ниже него
+  const [head, empty] = await Promise.all([
+    page.locator('#recent summary').boundingBox(),
+    page.locator('#history-empty').boundingBox(),
+  ]);
+  expect(empty!.y).toBeGreaterThanOrEqual(head!.y + head!.height - 1);
   await expect.poll(() => title(serviceWorker)).toBe('F_ckCensor Web — github недоступен');
 });
 

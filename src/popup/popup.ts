@@ -97,6 +97,8 @@ async function render(): Promise<void> {
   const ul = $('history');
   ul.replaceChildren(...history.slice(0, POPUP_HISTORY_SHOWN).map((e) => trackRow(e, now)));
   $('history-empty').hidden = history.length > 0;
+  // строка с «очистить» стоит справа от заголовка (отрицательный отступ) — без истории убираем её целиком
+  $('history-head').hidden = history.length === 0;
   $('clear').hidden = history.length === 0;
   $('history-count').textContent = history.length ? '· ' + Math.min(history.length, POPUP_HISTORY_SHOWN) : '';
   if ($<HTMLDetailsElement>('recent').open) fitMarquees();

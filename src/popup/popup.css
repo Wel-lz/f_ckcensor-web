@@ -38,6 +38,11 @@ body[data-state='warn'] {
   box-sizing: border-box;
 }
 
+/* hidden должен скрывать и элементы со своим display (flex, grid) */
+[hidden] {
+  display: none !important;
+}
+
 /* у страниц расширений Chrome свой стиль по умолчанию (body: font-size 75%) — задаём явно */
 body {
   font-family:
