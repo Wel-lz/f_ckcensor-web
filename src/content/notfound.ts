@@ -7,7 +7,8 @@
 import type { Meta } from '../sw/list';
 
 const BANNER_ID = 'fkc-web-notfound';
-const NOT_FOUND_TEXT = 'Ничего не найдено';
+/** Текст страницы «не найдено» в вебе (снято владельцем 2026-11-30: «Ничего не нашлось»). */
+const NOT_FOUND_RE = /Ничего не (нашлось|найдено)/;
 
 interface ArtistRef {
   id: string;
@@ -55,10 +56,9 @@ export function releaseForPath(path: string, meta: Meta | undefined): Release | 
   return null;
 }
 
-/** На странице показано «не найдено»: текст ищем в основной области, без обхода всего DOM. */
+/** На странице показано «не найдено». Проверяем только на адресах релизов из базы, так что обход body дёшев. */
 function pageIsNotFound(): boolean {
-  const main = document.querySelector('main') ?? document.body;
-  return !!main && (main.textContent ?? '').includes(NOT_FOUND_TEXT);
+  return NOT_FOUND_RE.test(document.body?.textContent ?? '');
 }
 
 function render(rel: Release): HTMLElement {
