@@ -533,3 +533,44 @@ makePatch(
     ],
   ],
 );
+
+makePatch(
+  '011-web-custom-full-info.patch',
+  [
+    'Зачем: карточка трека в вебе запрашивает tracks/{id}/full-info. Для своего трека базы апстрим отвечает на',
+    'любой tracks/{id}/… «не найдено» (404), и карточка падает: «При выполнении действия произошла ошибка»',
+    '(smoke 5.14, альбом 2000000001). Десктоп этот запрос, видимо, не делает. Отвечаем сами: трек — тот же',
+    'объект, что на tracks/{id} (customTrackDto), похожих треков и других версий нет, исполнители — из базы.',
+    'Поля — как в ответе Яндекса для обычного трека (снят владельцем 2026-11-30). Кандидат в PR апстриму.',
+  ],
+  [
+    [
+      '    function splitCustomIds(list) {',
+      [
+        '    // Карточка трека (tracks/{id}/full-info) для своего трека: как ответ Яндекса, без похожих треков',
+        '    // и других версий; id трека и исполнителей здесь строками — как у Яндекса (патч 011)',
+        '    function customFullInfo(id) {',
+        '        const track = customTrackDto(id);',
+        '        if (!track) return null;',
+        '        track.id = String(track.id);',
+        '        const artists = (track.artists || []).filter((a) => a && a.id != null).map((a) => ({',
+        "            id: String(a.id), name: a.name || '', various: false, composer: false, available: true,",
+        '            genres: [], disclaimers: [], links: [], ticketsAvailable: false,',
+        '            counts: { tracks: 0, directAlbums: 0, alsoAlbums: 0, alsoTracks: 0 },',
+        '            ratings: { week: 0, month: 0, day: 0 },',
+        '        }));',
+        '        return { track, similarTracks: [], otherVersions: {}, aliases: [], artists };',
+        '    }',
+        '',
+        '    function splitCustomIds(list) {',
+      ].join('\n'),
+    ],
+    [
+      '            if (path.length === 2) out.fake = fakeJsonResponse(url, wrap([customTrackDto(id)].filter(Boolean)));',
+      [
+        '            if (path.length === 2) out.fake = fakeJsonResponse(url, wrap([customTrackDto(id)].filter(Boolean)));',
+        "            else if (path.length === 3 && path[2] === 'full-info' && customFullInfo(id)) out.fake = fakeJsonResponse(url, wrap(customFullInfo(id)));",
+      ].join('\n'),
+    ],
+  ],
+);
