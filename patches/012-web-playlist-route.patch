@@ -1,0 +1,14 @@
+# Зачем: после «Собрать без цензуры» кнопка «Открыть плейлист» переходит по адресу десктопа
+# /playlists?playlistUuid=…, а веб адресует плейлист путём: /playlists/<uuid> (разведка владельца
+# 2026-11-30: «Мне нравится» открыт как /playlists/lk.…).
+--- a/renderer.js
++++ b/renderer.js
+@@ -2723,7 +2723,7 @@
+                 go.onclick = (e) => {
+                     e.stopImmediatePropagation();
+                     overlay.remove();
+-                    if (r.uuid && window.next && window.next.router) window.next.router.push('/playlists?playlistUuid=' + r.uuid);
++                    if (r.uuid && window.next && window.next.router) window.next.router.push('/playlists/' + encodeURIComponent(r.uuid));
+                 };
+             } catch (e) {
+                 busy = false;
