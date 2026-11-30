@@ -70,6 +70,22 @@ describe('настоящий апстрим (submodule)', () => {
     expect(() => applyPatches(body, readPatches())).not.toThrow();
   });
 
+  it('жалобы и журнал своих треков выключены патчем 007 (ADR-008)', () => {
+    const patched = applyPatches(body, readPatches());
+    expect(patched).toContain('const REPORTS_OFF = true;');
+    expect(patched).toContain(
+      'async function reportCensor(id, replaced, info, type, extra) {\n        if (REPORTS_OFF) return false;\n',
+    );
+    expect(patched).toContain(
+      'async function logAddedTracks(albumId, albumTitle, albumArtists, tracks) {\n        if (REPORTS_OFF) return;\n',
+    );
+    // кнопка жалобы добавляется в окно только при включённых жалобах
+    expect(patched.match(/^\s*foot\.appendChild\(report\);$/gm)).toBeNull();
+    expect(patched.match(/else foot\.appendChild\(report\);/g)).toHaveLength(2);
+    // postReport вызывается только из reportCensor (определение + 2 вызова в ней)
+    expect(patched.match(/postReport\(/g)).toHaveLength(3);
+  });
+
   it('контракт глобальных переменных на месте (IDEA.md 3.3)', () => {
     for (const name of [
       '__fkCensorReplacements',

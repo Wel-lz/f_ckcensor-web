@@ -1,0 +1,48 @@
+# Зачем: жалобы и журнал своих треков выключены до разрешения авторов очередей (ADR-008). Без патча
+# апстрим при сохранении своей подмены молча шлёт жалобу в Supabase, а в окнах подмены трека и альбома
+# есть кнопка «Сообщить о цензуре». reportCensor и logAddedTracks выходят сразу, без сети; кнопки не
+# показываются. Вторая линия защиты — page-shim отклоняет запросы к *.supabase.co.
+--- a/renderer.js
++++ b/renderer.js
+@@ -2113,7 +2113,9 @@
+         const apply = el('button', 'fkc-btn fkc-primary', 'Применить');
+         right.appendChild(del);
+         right.appendChild(apply);
+-        foot.appendChild(report);
++        // кнопка жалобы не показывается (ADR-008); кнопки справа остаются справа
++        if (REPORTS_OFF) right.style.marginLeft = 'auto';
++        else foot.appendChild(report);
+         foot.appendChild(right);
+         dlg.appendChild(foot);
+ 
+@@ -2876,7 +2878,11 @@
+     }
+ 
+     // Журнал своих треков: какие треки пользователи добавили в альбомы (только в свою очередь F_ckCensor)
++    // Веб-порт: жалобы и журнал своих треков выключены (ADR-008) — ни одного запроса в очереди
++    const REPORTS_OFF = true;
++
+     async function logAddedTracks(albumId, albumTitle, albumArtists, tracks) {
++        if (REPORTS_OFF) return;
+         if (!OWN_REPORT_URL || !OWN_REPORT_KEY || !tracks.length) return;
+         const cut = (s) => String(s || '').slice(0, 300) || null;
+         const rows = tracks.map((t) => ({
+@@ -3275,7 +3281,9 @@
+         const apply = el('button', 'fkc-btn fkc-primary', 'Применить');
+         right.appendChild(del);
+         right.appendChild(apply);
+-        foot.appendChild(report);
++        // кнопка жалобы не показывается (ADR-008); кнопки справа остаются справа
++        if (REPORTS_OFF) right.style.marginLeft = 'auto';
++        else foot.appendChild(report);
+         foot.appendChild(right);
+         dlg.appendChild(foot);
+ 
+@@ -3437,6 +3445,7 @@
+     // Сообщение уходит в очередь FckCensor и в свою, если она настроена; успех — если дошло хоть куда-то.
+     // extra: { comment — где цензура (тайминги), wrong — трек уже заменён, но в замене тоже цензура }
+     async function reportCensor(id, replaced, info, type, extra) {
++        if (REPORTS_OFF) return false;
+         const kind = type || 'track';
+         const wrong = !!(extra && extra.wrong);
+         const comment = ((extra && extra.comment) || '').trim().slice(0, 500);

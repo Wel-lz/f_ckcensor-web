@@ -44,3 +44,9 @@ export const PERMISSIONS = ['storage', 'alarms'] as const;
  * прислал базу и состояние (мс). Обычно база приходит раньше первых запросов, и задержки нет совсем.
  */
 export const START_GATE_MS = 1500;
+
+/**
+ * Хосты очередей жалоб апстрима (Supabase). Жалобы выключены (ADR-008, патч 007); page-shim вдобавок
+ * отклоняет любые запросы страницы к этим хостам, даже если в новой версии апстрима появится другой путь.
+ */
+export const BLOCKED_HOST_SUFFIXES = ['.supabase.co'] as const;

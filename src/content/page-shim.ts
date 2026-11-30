@@ -9,7 +9,7 @@
 //   придерживает ранние запросы страницы к API (ADR-014, холодная загрузка).
 // • Раз в TAKE_INTERVAL_MS забирает события у renderer (__fkcTake) и передаёт мосту (takeFromRenderers).
 
-import { MEDIA_CACHE_MAX, START_GATE_MS, TAKE_INTERVAL_MS } from '../shared/config';
+import { BLOCKED_HOST_SUFFIXES, MEDIA_CACHE_MAX, START_GATE_MS, TAKE_INTERVAL_MS } from '../shared/config';
 import type { Meta } from '../sw/list';
 import { installCovers } from './covers';
 import { installDiag } from './diag';
@@ -205,10 +205,23 @@ const refreshNotFound = installNotFoundBanner(() => ({
 
 // ---------- fetch для GitHub-ресурсов ----------
 
+/** Очереди жалоб апстрима: ни один запрос туда не уходит (ADR-008). */
+function isBlockedUrl(url: string): boolean {
+  try {
+    const host = new URL(url, location.href).hostname;
+    return BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s));
+  } catch {
+    return false;
+  }
+}
+
 const origFetch = window.fetch;
 window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (isBlockedUrl(url)) {
+      return Promise.reject(new TypeError('Failed to fetch: жалобы выключены (ADR-008)'));
+    }
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (method === 'GET' && isAllowedFetchUrl(url)) {
       return bridgeFetch(url, 'data').then(

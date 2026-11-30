@@ -9,15 +9,16 @@ import * as ex from './extract-upstream.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 let text = ex.extractRenderer(readFileSync(ex.INJECT_PATH, 'utf8'));
 
-function replaceOnce(src, from, to) {
+// count — сколько ровно вхождений «было» ожидается (по умолчанию 1); заменяются все
+function replaceExact(src, from, to, count = 1) {
   const n = src.split(from).length - 1;
-  if (n !== 1) throw new Error(`ожидалось 1 вхождение, найдено ${n}: ${from.slice(0, 80)}`);
-  return src.replace(from, () => to);
+  if (n !== count) throw new Error(`ожидалось вхождений: ${count}, найдено ${n}: ${from.slice(0, 80)}`);
+  return src.split(from).join(to);
 }
 
 function makePatch(file, why, edits) {
   const before = text;
-  for (const [from, to] of edits) text = replaceOnce(text, from, to);
+  for (const [from, to, count] of edits) text = replaceExact(text, from, to, count);
   const diff = createTwoFilesPatch('a/renderer.js', 'b/renderer.js', before, text, '', '', { context: 3 });
   const header = why.map((l) => '# ' + l).join('\n') + '\n';
   // убираем строку "===" и Index, оставляем ---/+++/@@
@@ -335,6 +336,44 @@ makePatch(
     [
       "            downloadUrl: 'data:text/plain;charset=utf-8,' + encodeURIComponent(body),",
       '            downloadUrl: lyricsDownloadUrl(body),',
+    ],
+  ],
+);
+
+makePatch(
+  '007-web-reports-off.patch',
+  [
+    'Зачем: жалобы и журнал своих треков выключены до разрешения авторов очередей (ADR-008). Без патча',
+    'апстрим при сохранении своей подмены молча шлёт жалобу в Supabase, а в окнах подмены трека и альбома',
+    'есть кнопка «Сообщить о цензуре». reportCensor и logAddedTracks выходят сразу, без сети; кнопки не',
+    'показываются. Вторая линия защиты — page-shim отклоняет запросы к *.supabase.co.',
+  ],
+  [
+    [
+      '    async function logAddedTracks(albumId, albumTitle, albumArtists, tracks) {\n',
+      [
+        '    // Веб-порт: жалобы и журнал своих треков выключены (ADR-008) — ни одного запроса в очереди',
+        '    const REPORTS_OFF = true;',
+        '',
+        '    async function logAddedTracks(albumId, albumTitle, albumArtists, tracks) {',
+        '        if (REPORTS_OFF) return;',
+        '',
+      ].join('\n'),
+    ],
+    [
+      '    async function reportCensor(id, replaced, info, type, extra) {\n',
+      '    async function reportCensor(id, replaced, info, type, extra) {\n        if (REPORTS_OFF) return false;\n',
+    ],
+    [
+      '        foot.appendChild(report);\n        foot.appendChild(right);\n',
+      [
+        '        // кнопка жалобы не показывается (ADR-008); кнопки справа остаются справа',
+        "        if (REPORTS_OFF) right.style.marginLeft = 'auto';",
+        '        else foot.appendChild(report);',
+        '        foot.appendChild(right);',
+        '',
+      ].join('\n'),
+      2,
     ],
   ],
 );
