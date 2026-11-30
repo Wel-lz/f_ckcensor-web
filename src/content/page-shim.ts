@@ -8,14 +8,17 @@
 // • window.__fkcStarted — промис «мост прислал состояние» (или вышло START_GATE_MS): по нему page-gate
 //   придерживает ранние запросы страницы к API (ADR-014, холодная загрузка).
 // • Раз в TAKE_INTERVAL_MS забирает события у renderer (__fkcTake) и передаёт мосту (takeFromRenderers).
+// • Лайки треков вне каталога из моста → __fkcLikes, поверх — свои неподтверждённые операции (ADR-018).
 
-import { BLOCKED_HOST_SUFFIXES, MEDIA_CACHE_MAX, START_GATE_MS, TAKE_INTERVAL_MS } from '../shared/config';
+import { BLOCKED_HOST_SUFFIXES, LIKE_ACK_MS, MEDIA_CACHE_MAX, START_GATE_MS, TAKE_INTERVAL_MS } from '../shared/config';
+import { applyLikeOps, isLikeOpApplied, toLikeOp, type LikeOp, type LikesMap } from '../shared/likes';
 import type { Meta } from '../sw/list';
 import { installCovers } from './covers';
 import { installDiag } from './diag';
 import { installNotFoundBanner } from './notfound';
 import {
   CHANNEL,
+  LIMITS,
   PROTOCOL_VERSION,
   isAllowedFetchUrl,
   isRecord,
@@ -42,6 +45,8 @@ interface UpstreamWindow {
   __fkCensorActive?: boolean;
   __fkcBadgesRefresh?: () => void;
   __fkcTake?: () => unknown;
+  __fkcLikes?: LikesMap;
+  __fkcLikeOps?: unknown;
   __fkcResolveMedia?: (url: string) => Promise<string>;
   __fkcStarted?: Promise<void>;
 }
@@ -82,6 +87,26 @@ const refreshBadges = () => {
     /* renderer ещё не готов */
   }
 };
+
+// ---------- лайки треков вне каталога (ADR-018) ----------
+
+/** Отправленные в расширение, но ещё не замеченные в списке из хранилища операции. */
+let sentLikeOps: { op: LikeOp; at: number }[] = [];
+
+const pageLikeOps = (): LikeOp[] =>
+  (Array.isArray(window.__fkcLikeOps) ? (window.__fkcLikeOps as unknown[]) : [])
+    .map(toLikeOp)
+    .filter((x) => x !== null);
+
+/**
+ * Список из хранилища → window.__fkcLikes (likesScript апстрима): поверх — свои операции, которых в нём ещё
+ * нет: отправленные, но не подтверждённые, и те, что renderer ещё не отдал через __fkcTake.
+ */
+function setLikes(likes: LikesMap): void {
+  const now = Date.now();
+  sentLikeOps = sentLikeOps.filter((s) => now - s.at < LIKE_ACK_MS && !isLikeOpApplied(likes, s.op));
+  window.__fkcLikes = applyLikeOps(likes, [...sentLikeOps.map((s) => s.op), ...pageLikeOps()], now).likes;
+}
 
 // ---------- запросы через мост ----------
 
@@ -130,6 +155,10 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       markStarted();
       refreshBadges();
       refreshNotFound();
+      break;
+    case 'likes':
+      setLikes(msg.likes);
+      refreshBadges();
       break;
     case 'fetch-result': {
       const p = pending.get(msg.id);
@@ -264,9 +293,13 @@ window.setInterval(() => {
   if (!isRecord(r)) return;
   // reports (жалобы) сознательно отбрасываются: отправка выключена (ADR-008); nowPlaying — этап 5
   const events = (Array.isArray(r.events) ? r.events : []).map(toTakeEvent).filter((x) => x !== null);
-  const likeOps = Array.isArray(r.likeOps) ? r.likeOps : [];
-  if (events.length || likeOps.length)
-    post({ type: 'take', events: events.slice(0, 100), likeOps: likeOps.slice(0, 200) });
+  const likeOps = (Array.isArray(r.likeOps) ? (r.likeOps as unknown[]) : [])
+    .slice(0, LIMITS.likeOps)
+    .map(toLikeOp)
+    .filter((x) => x !== null);
+  const now = Date.now();
+  for (const op of likeOps) sentLikeOps.push({ op, at: now });
+  if (events.length || likeOps.length) post({ type: 'take', events: events.slice(0, LIMITS.takeEvents), likeOps });
 }, TAKE_INTERVAL_MS);
 
 post({ type: 'hello' });

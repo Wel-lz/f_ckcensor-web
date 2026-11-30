@@ -1,7 +1,7 @@
 // Content script в ISOLATED world — мост между страницей и расширением.
 //
-// • Данные: читает базу и состояние из chrome.storage.local и передаёт в MAIN (page-shim),
-//   при изменении — повторно (аналог buildDataScript / pushActive апстрима).
+// • Данные: читает базу, лайки треков вне каталога и состояние из chrome.storage.local и передаёт в MAIN
+//   (page-shim), при изменении — повторно (аналог buildDataScript / pushLikes / pushActive апстрима).
 // • Файлы с GitHub (ADR-006): CSP страницы не пускает raw.githubusercontent.com, а мост — может.
 //   Скачивает по запросу page-shim только https://raw.githubusercontent.com/… и отдаёт байты.
 // • События: пересылает в SW то, что page-shim забрал у renderer (__fkcTake).
@@ -11,6 +11,7 @@
 
 import { ext } from '../shared/browser';
 import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS } from '../shared/config';
+import { parseLikes } from '../shared/likes';
 import {
   CHANNEL,
   PROTOCOL_VERSION,
@@ -64,15 +65,29 @@ async function sendState(): Promise<void> {
   post({ type: 'state', enabled: settings.enabled, active: isActive(settings, status) });
 }
 
-/** Всё, что нужно странице: база, состояние и (если SW уже ответил) версия. */
+/** Лайки треков вне каталога (ADR-018) — renderer подмешивает их в «Мне нравится». */
+function postLikes(raw: unknown): void {
+  post({ type: 'likes', likes: parseLikes(raw) });
+}
+
+async function sendLikes(): Promise<void> {
+  postLikes((await ext.storage.local.get(KEYS.likes))[KEYS.likes]);
+}
+
+/**
+ * Всё, что нужно странице: база, лайки, состояние и (если SW уже ответил) версия. Состояние — последним:
+ * по нему page-gate отпускает первые запросы приложения к API (ADR-014), а им уже нужны база и лайки.
+ */
 async function announce(): Promise<void> {
   if (extVersion) post({ type: 'ready', extVersion });
   await sendData();
+  await sendLikes();
   await sendState();
 }
 
 ext.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  if (KEYS.likes in changes) postLikes(changes[KEYS.likes]?.newValue);
   if (KEYS.list in changes) void sendData();
   if (KEYS.settings in changes || KEYS.status in changes) void sendState();
 });

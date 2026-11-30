@@ -15,8 +15,10 @@ export const KEYS = {
   listHead: 'fkc:listHead',
   /** Последние замены (для popup): HistoryEvent[]. */
   history: 'fkc:history',
-  /** Лайки треков вне каталога, ещё не обработанные (этап 5): LikeOp[]. */
-  likeOps: 'fkc:likeOpsPending',
+  /** Лайки треков вне каталога (ADR-018): LikesMap — uid аккаунта Яндекса → лайки. */
+  likes: 'fkc:likes',
+  /** До ADR-018 операции копились здесь необработанными: LikeOp[]. SW переносит их в likes и удаляет ключ. */
+  likeOpsLegacy: 'fkc:likeOpsPending',
 } as const;
 
 export interface StoredList {
@@ -61,14 +63,6 @@ export interface HistoryEvent {
   /** true — свой файл пользователя. */
   local: boolean;
   at: number;
-}
-
-export interface LikeOp {
-  op: 'add' | 'remove';
-  uid: string;
-  id: string;
-  albumId: string;
-  timestamp: string;
 }
 
 /** Подмена работает: включена пользователем и хранилище отвечает (как isActive в апстриме). */

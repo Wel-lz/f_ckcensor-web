@@ -5,7 +5,7 @@
 // ISOLATED (bridge) / popup ⇄ SW: chrome.runtime.sendMessage.
 
 import type { Meta, Replacement } from '../sw/list';
-import type { LikeOp } from './state';
+import { idStr, parseLikes, toLikeOp, type LikeOp, type LikesMap } from './likes';
 
 export const CHANNEL = 'fkc-web';
 export const PROTOCOL_VERSION = 1;
@@ -58,6 +58,8 @@ export type BridgeMessage = Envelope<'bridge'> &
     | { type: 'ready'; extVersion: string }
     | { type: 'data'; data: PageData }
     | { type: 'state'; enabled: boolean; active: boolean }
+    /** Лайки треков вне каталога (ADR-018) → window.__fkcLikes. */
+    | { type: 'likes'; likes: LikesMap }
     | { type: 'fetch-result'; id: number; ok: true; status: number; contentType: string; body: ArrayBuffer }
     | { type: 'fetch-result'; id: number; ok: false; error: string }
   );
@@ -94,13 +96,6 @@ function hasEnvelope(x: Record<string, unknown>, from: 'page' | 'bridge'): boole
 const env = <F extends 'page' | 'bridge'>(from: F): Envelope<F> => ({ channel: CHANNEL, v: PROTOCOL_VERSION, from });
 
 const str = (x: unknown, max: number): string | null => (typeof x === 'string' && x.length <= max ? x : null);
-/** Строка или число → строка (id в апстриме бывают и тем, и другим). */
-const idStr = (x: unknown): string | null =>
-  typeof x === 'number' && Number.isFinite(x)
-    ? String(x)
-    : typeof x === 'string' && /^[\w:.-]{1,64}$/.test(x)
-      ? x
-      : null;
 const clip = (x: unknown): string => (typeof x === 'string' ? x.slice(0, LIMITS.text) : '');
 
 const RAW_GITHUB = 'https://raw.githubusercontent.com/';
@@ -135,17 +130,9 @@ function parseLikeOps(x: unknown): LikeOp[] | null {
   if (!Array.isArray(x) || x.length > LIMITS.likeOps) return null;
   const out: LikeOp[] = [];
   for (const o of x) {
-    if (!isRecord(o) || (o.op !== 'add' && o.op !== 'remove')) return null;
-    const uid = idStr(o.uid);
-    const id = idStr(o.id);
-    if (!uid || !id) return null;
-    out.push({
-      op: o.op,
-      uid,
-      id,
-      albumId: idStr(o.albumId) ?? '',
-      timestamp: typeof o.timestamp === 'string' ? o.timestamp.slice(0, 64) : '',
-    });
+    const op = toLikeOp(o);
+    if (!op) return null;
+    out.push(op);
   }
   return out;
 }
@@ -201,6 +188,8 @@ export function parseBridgeMessage(x: unknown): BridgeMessage | null {
       return typeof x.enabled === 'boolean' && typeof x.active === 'boolean'
         ? { ...env('bridge'), type: 'state', enabled: x.enabled, active: x.active }
         : null;
+    case 'likes':
+      return isRecord(x.likes) ? { ...env('bridge'), type: 'likes', likes: parseLikes(x.likes) } : null;
     case 'fetch-result': {
       if (typeof x.id !== 'number') return null;
       if (x.ok === true && x.body instanceof ArrayBuffer && typeof x.status === 'number') {

@@ -56,3 +56,9 @@ export const UPSTREAM_URL = 'https://github.com/S4YN3X/F_ckCensor';
 
 /** Сколько последних замен показывает popup. */
 export const POPUP_HISTORY_SHOWN = 8;
+
+/**
+ * Лайки вне каталога (ADR-018): сколько page-shim накладывает свою отправленную операцию поверх списка
+ * из хранилища, пока не увидит её там (мс). Обычно подтверждение приходит через доли секунды.
+ */
+export const LIKE_ACK_MS = 30_000;
