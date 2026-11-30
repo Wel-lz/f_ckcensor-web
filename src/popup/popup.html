@@ -2,36 +2,67 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <title>FckCensor Web</title>
+    <title>F_ckCensor Web</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
-  <body>
+  <body data-state="on">
     <header>
-      <div>
-        <h1>FckCensor Web</h1>
-        <p class="muted">Неофициальный веб-порт F_ckCensor · <span id="version">—</span></p>
+      <img id="logo" src="../icons/on-32.png" width="32" height="32" alt="" />
+      <div class="brand">
+        <h1>F_ckCensor Web</h1>
+        <p class="muted">Неофициальный порт F_ckCensor · <span id="version">—</span></p>
       </div>
-      <label class="switch" title="Подмена: вкл/пауза">
-        <input type="checkbox" id="enabled" />
+      <label class="switch" title="Подмена: включена / пауза">
+        <input type="checkbox" id="enabled" aria-label="Подмена треков" />
         <span class="slider"></span>
       </label>
     </header>
 
-    <p id="state" class="state">—</p>
+    <section class="status" aria-live="polite">
+      <span class="dot" aria-hidden="true"></span>
+      <div>
+        <p id="state-title" class="state-title">—</p>
+        <p id="state-hint" class="muted">—</p>
+      </div>
+    </section>
 
-    <dl>
-      <dt>Треков в базе</dt>
-      <dd id="count">—</dd>
-      <dt>Хранилище замен</dt>
-      <dd id="reachable">—</dd>
-      <dt>База обновлена</dt>
-      <dd id="updated">—</dd>
-      <dt>Последняя проверка</dt>
-      <dd id="checked">—</dd>
-    </dl>
+    <section class="stats">
+      <div>
+        <span id="count" class="num">—</span>
+        <span class="muted">треков в базе</span>
+      </div>
+      <div>
+        <span id="updated" class="num">—</span>
+        <span class="muted">база обновлена</span>
+      </div>
+    </section>
+
+    <!-- свёрнуто по умолчанию (просьба владельца, этап 5) -->
+    <details id="recent" class="recent">
+      <summary>
+        <span class="chevron" aria-hidden="true"></span>
+        <h2>Последние замены</h2>
+        <span id="history-count" class="count"></span>
+      </summary>
+      <div id="history-head" class="section-head" hidden>
+        <button id="clear" class="link" type="button" hidden>очистить</button>
+      </div>
+      <ul id="history"></ul>
+      <p id="history-empty" class="muted empty" hidden>
+        Пока ничего не заменялось. Включите трек из базы на music.yandex.ru — он появится здесь.
+      </p>
+    </details>
+
     <p id="error" class="error" hidden></p>
 
-    <button id="reload" type="button">Обновить базу</button>
+    <footer>
+      <button id="reload" class="primary" type="button">Обновить базу</button>
+      <p class="muted small">Проверка: <span id="checked">—</span></p>
+      <p class="muted small">
+        Основано на <button id="upstream" class="link" type="button">F_ckCensor</button> (S4YN3X). Не связано с
+        Яндексом.
+      </p>
+    </footer>
 
     <script src="popup.js"></script>
   </body>

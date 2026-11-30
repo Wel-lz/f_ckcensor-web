@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { buildRenderer, ExtractError } from './extract-upstream.mjs';
+import { writeIcons } from './icons.mjs';
 import { buildManifest } from './manifest.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,6 +18,8 @@ const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
 async function main() {
   rmSync(OUT, { recursive: true, force: true });
   mkdirSync(join(OUT, 'popup'), { recursive: true });
+  mkdirSync(join(OUT, 'icons'), { recursive: true });
+  writeIcons(OUT);
 
   const r = buildRenderer(join(OUT, 'renderer.js'));
 

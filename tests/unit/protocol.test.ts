@@ -116,6 +116,17 @@ describe('сообщения моста: data/state/fetch-result', () => {
     expect(parseBridgeMessage({ ...env('bridge'), type: 'state', enabled: true, active: false })).not.toBeNull();
     expect(parseBridgeMessage({ ...env('bridge'), type: 'state', enabled: 'yes', active: false })).toBeNull();
   });
+  it('likes — объект; записи нормализуются (ADR-018)', () => {
+    expect(
+      parseBridgeMessage({
+        ...env('bridge'),
+        type: 'likes',
+        likes: { '1': [{ id: 5, timestamp: 't', x: 1 }, { id: '<a>' }] },
+      }),
+    ).toEqual({ ...env('bridge'), type: 'likes', likes: { '1': [{ id: '5', albumId: '', timestamp: 't' }] } });
+    expect(parseBridgeMessage({ ...env('bridge'), type: 'likes', likes: [] })).toBeNull();
+    expect(parseBridgeMessage({ ...env('bridge'), type: 'likes' })).toBeNull();
+  });
   it('fetch-result: тело — ArrayBuffer', () => {
     const ok = {
       ...env('bridge'),

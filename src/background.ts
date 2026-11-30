@@ -1,6 +1,7 @@
 // Background service worker — порт main-части апстрима (ADR-001):
 // загрузка базы замен (loadList / startSyncLoop), reachable (checkUrl / перепроверка),
-// приём событий из страницы (takeFromRenderers). Данные в страницу уходят через chrome.storage:
+// приём событий из страницы (takeFromRenderers): история замен и лайки треков вне каталога
+// (store/likes.go, ADR-018). Данные в страницу уходят через chrome.storage:
 // мост читает их сам (src/content/bridge.ts).
 
 import { ext } from './shared/browser';
@@ -12,18 +13,28 @@ import {
   type SwRequest,
   type TakeEvent,
 } from './shared/protocol';
-import { DEFAULT_STATUS, KEYS, type HistoryEvent, type LikeOp, type Status, type StoredList } from './shared/state';
+import { ICON_SIZES, iconPath } from './shared/icon';
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_STATUS,
+  KEYS,
+  stateInfo,
+  type HistoryEvent,
+  type Settings,
+  type Status,
+  type StoredList,
+} from './shared/state';
+import { applyLikeOps, parseLikes, toLikeOp, type LikeOp } from './shared/likes';
+import { mergeHistory } from './sw/history';
 import { loadList, type ListHead, type LoaderDeps } from './sw/loader';
 
 /** true только в тестовой сборке (npm run build:test); в продакшене esbuild вырезает ветку. */
 declare const __TEST__: boolean;
 
-const HISTORY_MAX = 50;
-const LIKE_OPS_MAX = 1000;
 const ALARM_SYNC = 'sync';
 const ALARM_RECHECK = 'recheck';
 
-const log = (...a: unknown[]) => console.log('[FckCensor Web]', ...a);
+const log = (...a: unknown[]) => console.log('[F_ckCensor Web]', ...a);
 
 // ---------- хранилище ----------
 
@@ -76,6 +87,8 @@ function reload(fresh: boolean): Promise<SwReloadResponse> {
         lastError: null,
         ...(r.changed ? { listUpdatedAt: now } : {}),
       });
+      // база пришла с того же raw.githubusercontent.com — повод сразу перепроверить и файлы замен
+      await ensureRecheck();
       return { type: 'reload', ok: true, error: null };
     } finally {
       loading = null;
@@ -117,25 +130,91 @@ async function recheck(): Promise<void> {
   log('хранилище замен снова доступно');
 }
 
+/**
+ * Если хранилище помечено недоступным — проверить сейчас и убедиться, что перепроверка запланирована.
+ * Будильник ставится только в момент перехода в «недоступно», а Chrome теряет будильники при ↻ и обновлении
+ * расширения (иногда и при перезапуске браузера): без этого флаг оставался навсегда (smoke 5.14).
+ */
+async function ensureRecheck(): Promise<void> {
+  if ((await get(KEYS.status, DEFAULT_STATUS)).reachable) return;
+  if (!(await ext.alarms.get(ALARM_RECHECK))) {
+    await ext.alarms.create(ALARM_RECHECK, { periodInMinutes: RECHECK_MINUTES });
+  }
+  await recheck();
+}
+
+// ---------- иконка: цвет по состоянию (ADR-017) ----------
+
+/** Есть ли база: саму базу (мегабайты) читаем один раз за жизнь SW, дальше — по storage.onChanged. */
+let hasList: boolean | null = null;
+
+async function applyIcon(): Promise<void> {
+  const r = await ext.storage.local.get([KEYS.settings, KEYS.status, ...(hasList === null ? [KEYS.list] : [])]);
+  if (hasList === null) hasList = !!r[KEYS.list];
+  const settings: Settings = { ...DEFAULT_SETTINGS, ...(r[KEYS.settings] as Partial<Settings> | undefined) };
+  const status: Status = { ...DEFAULT_STATUS, ...(r[KEYS.status] as Partial<Status> | undefined) };
+  const info = stateInfo(settings, status, hasList);
+  await ext.action.setIcon({ path: Object.fromEntries(ICON_SIZES.map((sz) => [sz, iconPath(info.state, sz)])) });
+  await ext.action.setTitle({ title: 'F_ckCensor Web — ' + info.title.toLowerCase() });
+}
+
+/**
+ * Обновления иконки идут строго по очереди, и каждое читает хранилище заново. Иначе запоздавшее обновление
+ * со старым снимком (например, с запуска SW, пока база ещё не записана) перетирает свежее.
+ */
+let iconQueue: Promise<void> = Promise.resolve();
+function updateIcon(): Promise<void> {
+  iconQueue = iconQueue.then(applyIcon).catch((e: unknown) => log('иконка:', e instanceof Error ? e.message : e));
+  return iconQueue;
+}
+
+ext.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return;
+  if (KEYS.list in changes) hasList = !!changes[KEYS.list]?.newValue;
+  if (KEYS.list in changes || KEYS.settings in changes || KEYS.status in changes) void updateIcon();
+});
+
 // ---------- события из страницы ----------
 
-async function onTake(events: TakeEvent[], likeOps: LikeOp[]): Promise<void> {
-  if (events.length) {
-    const now = Date.now();
-    const add: HistoryEvent[] = events.map((e) => ({
-      trackId: e.trackId,
-      title: e.title,
-      artist: e.artist,
-      local: e.url === 'local',
-      at: now,
-    }));
-    const hist = await get<HistoryEvent[]>(KEYS.history, []);
-    await set(KEYS.history, [...add.reverse(), ...hist].slice(0, HISTORY_MAX));
-  }
-  if (likeOps.length) {
-    const pending = await get<LikeOp[]>(KEYS.likeOps, []);
-    await set(KEYS.likeOps, [...pending, ...likeOps].slice(-LIKE_OPS_MAX));
-  }
+/**
+ * Изменения истории и лайков — строго по очереди: «прочитать → изменить → записать» из двух вкладок
+ * одновременно иначе теряет одно из изменений.
+ */
+let takeQueue: Promise<void> = Promise.resolve();
+function serial(job: () => Promise<void>): Promise<void> {
+  const run = takeQueue.then(job);
+  takeQueue = run.catch((e: unknown) => log('ошибка записи:', e instanceof Error ? e.message : e));
+  return run;
+}
+
+/** Лайки и снятия лайков треков вне каталога (ADR-018); мост сам отдаст новый список страницам. */
+async function applyLikes(ops: LikeOp[]): Promise<void> {
+  if (!ops.length) return;
+  const prev = parseLikes(await get<unknown>(KEYS.likes, {}));
+  const { likes, changed } = applyLikeOps(prev, ops, Date.now());
+  if (changed) await set(KEYS.likes, likes);
+}
+
+function onTake(events: TakeEvent[], likeOps: LikeOp[]): Promise<void> {
+  return serial(async () => {
+    if (events.length) {
+      const hist = await get<HistoryEvent[]>(KEYS.history, []);
+      await set(KEYS.history, mergeHistory(hist, events, Date.now()));
+    }
+    await applyLikes(likeOps);
+  });
+}
+
+/** До ADR-018 операции лайков только копились — применяем их один раз и убираем старый ключ. */
+function migrateLikeOps(): Promise<void> {
+  return serial(async () => {
+    const legacy = await get<unknown>(KEYS.likeOpsLegacy, null);
+    if (legacy === null) return;
+    const ops = (Array.isArray(legacy) ? legacy : []).map(toLikeOp).filter((x) => x !== null);
+    await applyLikes(ops);
+    await ext.storage.local.remove(KEYS.likeOpsLegacy);
+    if (ops.length) log('перенесены лайки треков вне каталога:', ops.length);
+  });
 }
 
 // ---------- отправители ----------
@@ -197,6 +276,8 @@ ext.alarms.onAlarm.addListener((a) => {
 });
 
 async function boot(fresh: boolean): Promise<void> {
+  await updateIcon();
+  await migrateLikeOps().catch(() => undefined); // ошибка уже в логе (serial)
   if (!(await ext.alarms.get(ALARM_SYNC))) {
     await ext.alarms.create(ALARM_SYNC, { periodInMinutes: SYNC_MINUTES });
   }
@@ -204,6 +285,7 @@ async function boot(fresh: boolean): Promise<void> {
   if (__TEST__) return;
   // При запуске — в обход кэша CDN: иначе до 5 минут после публикации приходит прежний список.
   if (fresh || !(await get<StoredList | null>(KEYS.list, null))) await reload(true);
+  else await ensureRecheck(); // при успешной загрузке reload уже проверил
 }
 
 ext.runtime.onInstalled.addListener(() => void boot(true));

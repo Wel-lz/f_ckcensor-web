@@ -1,7 +1,8 @@
 // Состояние расширения в chrome.storage.local: ключи и форматы.
-// Пишет только SW (кроме settings — их меняет popup), читают SW, bridge и popup.
+// Пишет только SW (кроме settings и очистки history — это делает popup), читают SW, bridge и popup.
 
 import type { Meta, Replacement } from '../sw/list';
+import type { ExtState } from './icon';
 
 export const KEYS = {
   /** Разобранная база: StoredList. */
@@ -14,8 +15,10 @@ export const KEYS = {
   listHead: 'fkc:listHead',
   /** Последние замены (для popup): HistoryEvent[]. */
   history: 'fkc:history',
-  /** Лайки треков вне каталога, ещё не обработанные (этап 5): LikeOp[]. */
-  likeOps: 'fkc:likeOpsPending',
+  /** Лайки треков вне каталога (ADR-018): LikesMap — uid аккаунта Яндекса → лайки. */
+  likes: 'fkc:likes',
+  /** До ADR-018 операции копились здесь необработанными: LikeOp[]. SW переносит их в likes и удаляет ключ. */
+  likeOpsLegacy: 'fkc:likeOpsPending',
 } as const;
 
 export interface StoredList {
@@ -62,13 +65,31 @@ export interface HistoryEvent {
   at: number;
 }
 
-export interface LikeOp {
-  op: 'add' | 'remove';
-  uid: string;
-  id: string;
-  albumId: string;
-  timestamp: string;
-}
-
 /** Подмена работает: включена пользователем и хранилище отвечает (как isActive в апстриме). */
 export const isActive = (s: Settings, st: Status): boolean => s.enabled && st.reachable;
+
+export interface StateInfo {
+  state: ExtState;
+  /** Коротко — заголовок в popup и подсказка у иконки. */
+  title: string;
+  /** Что это значит для пользователя. */
+  hint: string;
+}
+
+/** Состояние для иконки и popup (ADR-017). hasList — база уже загружена. */
+export function stateInfo(s: Settings, st: Status, hasList: boolean): StateInfo {
+  if (!s.enabled) {
+    return { state: 'off', title: 'На паузе', hint: 'Играют оригиналы Яндекса. Включите, чтобы вернуть замены.' };
+  }
+  if (!hasList) {
+    return { state: 'warn', title: 'База не загружена', hint: 'Пока базы нет, играют оригиналы Яндекса.' };
+  }
+  if (!st.reachable) {
+    return {
+      state: 'warn',
+      title: 'GitHub недоступен',
+      hint: 'Файлы замен не скачиваются — играют оригиналы. Проверка повторяется раз в минуту.',
+    };
+  }
+  return { state: 'on', title: 'Подмена работает', hint: 'Треки из базы играют без цензуры.' };
+}

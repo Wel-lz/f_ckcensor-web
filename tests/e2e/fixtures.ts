@@ -68,12 +68,14 @@ export interface SeedOptions {
   reachable?: boolean;
   /** Дополнительные поля метаданных базы (слияние по разделам). */
   meta?: Partial<Record<'tracks' | 'albums' | 'artists' | 'insertions' | 'trackAlbums', Record<string, unknown>>>;
+  /** Ещё замены, кроме TRACK_IN_BASE (тогда waitReady ждёт их число в tracks). */
+  replacements?: Record<string, { url: string }>;
 }
 
 /** Кладёт базу и состояние в chrome.storage.local расширения (в тестовой сборке SW GitHub не трогает). */
 export async function seed(sw: Worker, opts: SeedOptions = {}): Promise<void> {
   const list = {
-    replacements: { [TRACK_IN_BASE]: { url: RAW + TRACK_IN_BASE } },
+    replacements: { [TRACK_IN_BASE]: { url: RAW + TRACK_IN_BASE }, ...opts.replacements },
     meta: {
       tracks: { [DELETED_TRACK]: { title: 'Отсиди', artists: [DELETED_ARTIST] }, ...opts.meta?.tracks },
       albums: { ...opts.meta?.albums },
@@ -98,10 +100,10 @@ export async function seed(sw: Worker, opts: SeedOptions = {}): Promise<void> {
 }
 
 /** Ждёт, пока данные из расширения дошли до страницы и renderer пропатчил ресурс. */
-export async function waitReady(page: Page, active = true): Promise<void> {
+export async function waitReady(page: Page, active = true, tracks = 1): Promise<void> {
   await page.waitForFunction(
-    (active) => window.__fkcWebStatus?.tracks === 1 && window.__fkcWebStatus.active === active,
-    active,
+    ([active, tracks]) => window.__fkcWebStatus?.tracks === tracks && window.__fkcWebStatus.active === active,
+    [active, tracks] as const,
   );
   await page.waitForFunction(
     () => (window as unknown as MockWindow).__mockApp?.Resource.prototype.__fkcPatched === true,

@@ -194,3 +194,52 @@ test('блок альбомов исполнителя без своих аль�
   expect(albumPosts).toEqual([ALBUM]);
   expect(res.ids).toEqual([ALBUM]);
 });
+
+for (const way of ['metadata', 'artwork'] as const) {
+  test(`обложка медиа-виджета (mediaSession, ${way}) идёт через blob: и не вызывает нарушения CSP`, async ({
+    context,
+    serviceWorker,
+    mockUrl,
+  }) => {
+    const hits = await routeCovers(context);
+    await seed(serviceWorker);
+    const page = await context.newPage();
+    await page.goto(mockUrl);
+    await waitReady(page);
+    const violations = await watchViolations(page);
+
+    // как приложение: новые метаданные при смене трека или замена artwork у текущих
+    await page.evaluate(
+      ([url, way]) => {
+        const art = [
+          { src: url, sizes: '200x200', type: 'image/png' },
+          { src: url, sizes: '400x400', type: 'image/png' },
+        ];
+        if (way === 'metadata') navigator.mediaSession.metadata = new MediaMetadata({ title: 'Песня', artwork: art });
+        else {
+          navigator.mediaSession.metadata = new MediaMetadata({ title: 'Песня' });
+          navigator.mediaSession.metadata.artwork = art;
+        }
+      },
+      [COVER, way] as const,
+    );
+
+    await expect
+      .poll(() => page.evaluate(() => navigator.mediaSession.metadata?.artwork.map((a) => a.src.slice(0, 5))))
+      .toEqual(['blob:', 'blob:']);
+    expect(await page.evaluate(() => navigator.mediaSession.metadata?.artwork.map((a) => a.sizes))).toEqual([
+      '200x200',
+      '400x400',
+    ]);
+    expect(hits).toEqual([COVER]);
+    // повтор с той же обложкой — blob: сразу, без новой загрузки
+    expect(
+      await page.evaluate((url) => {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Ещё', artwork: [{ src: url }] });
+        return navigator.mediaSession.metadata.artwork[0]?.src.slice(0, 5);
+      }, COVER),
+    ).toBe('blob:');
+    expect(hits).toEqual([COVER]);
+    expect(await violations()).toEqual([]);
+  });
+}

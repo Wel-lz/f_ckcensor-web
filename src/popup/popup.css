@@ -1,81 +1,342 @@
+/* Popup (ADR-017): светлая и тёмная тема по системе, цвет состояния — как у иконки. */
+
 :root {
   color-scheme: light dark;
-  --muted: #6b6b6b;
-  --ok: #1a7f37;
-  --warn: #b35900;
-  --accent: #ffcc00;
-  font-family: system-ui, sans-serif;
-  font-size: 14px;
+  --bg: #ffffff;
+  --card: #f3f3f5;
+  --text: #1c1c1e;
+  --muted: #6e6e73;
+  --line: #e3e3e8;
+  --hover: #ebebef;
+  --on: #1f9d55;
+  --off: #86868b;
+  --warn: #de8612;
+  --accent: var(--on);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --muted: #a0a0a0;
-    --ok: #4ac26b;
-    --warn: #f0a050;
+    --bg: #1c1c1e;
+    --card: #2a2a2d;
+    --text: #f2f2f4;
+    --muted: #a1a1a6;
+    --line: #3a3a3e;
+    --hover: #34343a;
+    --on: #34c46e;
+    --warn: #f0a040;
   }
 }
 
+body[data-state='off'] {
+  --accent: var(--off);
+}
+body[data-state='warn'] {
+  --accent: var(--warn);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* hidden должен скрывать и элементы со своим display (flex, grid) */
+[hidden] {
+  display: none !important;
+}
+
+/* у страниц расширений Chrome свой стиль по умолчанию (body: font-size 75%) — задаём явно */
 body {
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  font-size: 13px;
   margin: 0;
-  padding: 12px 16px 16px;
-  width: 300px;
+  padding: 14px 16px 12px;
+  width: 340px;
+  background: var(--bg);
+  color: var(--text);
 }
 
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-h1 {
-  font-size: 16px;
-  margin: 0 0 2px;
+p {
+  margin: 0;
 }
 
 .muted {
   color: var(--muted);
-  margin: 0;
-  font-size: 12px;
+}
+.small {
+  font-size: 11px;
 }
 
-.state {
-  margin: 12px 0 8px;
-  font-weight: 600;
+/* ---- шапка ---- */
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-.state.ok {
-  color: var(--ok);
+.brand {
+  flex: 1;
+  min-width: 0;
 }
-.state.warn {
-  color: var(--warn);
+h1 {
+  font-size: 15px;
+  margin: 0 0 1px;
+}
+header .muted {
+  font-size: 11px;
 }
 
-dl {
+/* ---- статус ---- */
+
+.status {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 14px 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  border-left: 4px solid var(--accent);
+}
+.dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.state-title {
+  font-weight: 650;
+  font-size: 14px;
+  margin-bottom: 2px;
+}
+
+/* ---- цифры ---- */
+
+.stats {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 12px;
-  margin: 0 0 12px;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 14px;
 }
-dt {
-  color: var(--muted);
+.stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--card);
 }
-dd {
-  margin: 0;
-  text-align: right;
+.num {
+  font-size: 16px;
+  font-weight: 650;
+}
+.stats .muted {
+  font-size: 11px;
 }
 
-.error {
-  color: var(--warn);
-  margin: 0 0 12px;
+/* ---- последние замены ---- */
+
+summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.chevron {
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+details[open] .chevron {
+  transform: rotate(45deg);
+}
+.count {
+  color: var(--muted);
   font-size: 12px;
 }
-
-button {
-  width: 100%;
-  padding: 6px 0;
+.section-head {
+  display: flex;
+  justify-content: flex-end;
+  margin: -22px 0 4px;
+  pointer-events: none;
+}
+.section-head button {
+  pointer-events: auto;
+}
+h2 {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0;
+}
+ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.track {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 8px;
+  padding: 6px 8px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
+.track:hover,
+.track:focus-visible {
+  background: var(--hover);
+  outline: none;
+}
+.track .title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-weight: 550;
+}
+.track .title .tag {
+  flex: none;
+}
+
+/* Бегущая строка: только для текста, который не помещается (класс run ставит popup.ts) */
+.marquee {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.marquee > span {
+  display: inline-block;
+}
+.marquee.run {
+  mask-image: linear-gradient(90deg, #000 85%, transparent);
+}
+.marquee.run > span {
+  animation: marquee var(--dur, 6s) ease-in-out infinite alternate;
+}
+@keyframes marquee {
+  0%,
+  20% {
+    transform: translateX(0);
+  }
+  80%,
+  100% {
+    transform: translateX(var(--shift, 0));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee.run > span {
+    animation: none;
+  }
+}
+.track .artist {
+  grid-column: 1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.track .when {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  color: var(--muted);
+  font-size: 11px;
+}
+.tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  vertical-align: 1px;
+  background: var(--line);
+  color: var(--muted);
+}
+.empty {
+  padding: 6px 0 2px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* ---- низ ---- */
+
+.error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--warn);
+  background: var(--card);
+}
+
+footer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+button.primary {
+  width: 100%;
+  height: 32px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--text);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+button.link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.section-head button.link {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ---- переключатель ---- */
 
 .switch {
   position: relative;
@@ -84,6 +345,7 @@ button {
   flex: none;
 }
 .switch input {
+  position: absolute;
   opacity: 0;
   width: 0;
   height: 0;
@@ -91,7 +353,7 @@ button {
 .slider {
   position: absolute;
   inset: 0;
-  background: #999;
+  background: var(--off);
   border-radius: 11px;
   transition: background 0.15s;
   cursor: pointer;
@@ -108,12 +370,12 @@ button {
   transition: transform 0.15s;
 }
 .switch input:checked + .slider {
-  background: var(--accent);
+  background: var(--on);
 }
 .switch input:checked + .slider::before {
   transform: translateX(18px);
 }
 .switch input:focus-visible + .slider {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--text);
   outline-offset: 2px;
 }

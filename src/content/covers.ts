@@ -38,18 +38,23 @@ export function installCovers(fetchImage: ImageFetcher): void {
   const setSrcset = srcsetDesc.set;
 
   const cache = new Map<string, Promise<string>>();
+  /** Уже скачанные: адрес GitHub → blob: (для синхронной подстановки в обложку медиа-виджета). */
+  const ready = new Map<string, string>();
   function resolve(url: string): Promise<string> {
     let p = cache.get(url);
     if (!p) {
       p = fetchImage(url).then((f) => {
         if (f.status >= 400) throw new Error('HTTP ' + f.status);
-        return URL.createObjectURL(new Blob([f.body], { type: imageType(f.contentType, url) }));
+        const blobUrl = URL.createObjectURL(new Blob([f.body], { type: imageType(f.contentType, url) }));
+        if (cache.get(url) === p) ready.set(url, blobUrl);
+        return blobUrl;
       });
       p.catch(() => cache.delete(url)); // ошибку не кэшируем: повтор при следующем показе
       cache.set(url, p);
       while (cache.size > CACHE_MAX) {
         const [oldUrl, oldP] = cache.entries().next().value as [string, Promise<string>];
         cache.delete(oldUrl);
+        ready.delete(oldUrl);
         void oldP.then(
           (b) => URL.revokeObjectURL(b),
           () => {},
@@ -58,6 +63,8 @@ export function installCovers(fetchImage: ImageFetcher): void {
     }
     return p;
   }
+
+  installMediaArtwork(resolve, (url) => ready.get(url));
 
   /** Подменить картинку: сейчас — заглушка, после загрузки — blob:. */
   function redirect(img: HTMLImageElement, url: string): void {
@@ -68,7 +75,7 @@ export function installCovers(fetchImage: ImageFetcher): void {
       (blobUrl) => {
         if (img.getAttribute(ORIGIN_ATTR) === url) setSrc.call(img, blobUrl);
       },
-      (e: unknown) => console.warn('[FckCensor Web] обложка не скачалась:', e instanceof Error ? e.message : e),
+      (e: unknown) => console.warn('[F_ckCensor Web] обложка не скачалась:', e instanceof Error ? e.message : e),
     );
   }
 
@@ -122,4 +129,81 @@ export function installCovers(fetchImage: ImageFetcher): void {
     }
     return origSetAttribute.call(this, name, value);
   };
+}
+
+/**
+ * Обложка медиа-виджета (системное «Сейчас играет»): приложение кладёт адрес из coverUri базы в
+ * navigator.mediaSession.metadata.artwork, браузер скачивает его сам и упирается в img-src страницы
+ * (smoke 5.14). GitHub-адрес до браузера не доходит: в artwork сразу blob: (если картинка уже скачана)
+ * или ничего, а после загрузки через мост — blob:. Перехватываем и установку metadata (artwork из
+ * конструктора MediaMetadata), и metadata.artwork = ….
+ */
+function installMediaArtwork(
+  resolve: (url: string) => Promise<string>,
+  ready: (url: string) => string | undefined,
+): void {
+  if (typeof MediaMetadata === 'undefined' || typeof MediaSession === 'undefined') return;
+  const artworkDesc = Object.getOwnPropertyDescriptor(MediaMetadata.prototype, 'artwork');
+  const metadataDesc = Object.getOwnPropertyDescriptor(MediaSession.prototype, 'metadata');
+  if (!artworkDesc?.get || !artworkDesc.set || !metadataDesc?.set) return;
+  const getArtwork = artworkDesc.get;
+  const setArtwork = artworkDesc.set;
+  const setMetadata = metadataDesc.set;
+
+  /** Исходный список, каким его задало приложение: по нему пересобираем artwork, когда blob: готов. */
+  const wanted = new WeakMap<MediaMetadata, readonly MediaImage[]>();
+
+  /** Копия списка: GitHub-адреса — на готовый blob:, иначе картинка пока выпадает (и ждёт загрузки). */
+  function rewrite(list: readonly MediaImage[]): { safe: MediaImage[]; pending: string[] } {
+    const safe: MediaImage[] = [];
+    const pending: string[] = [];
+    for (const img of list) {
+      const src = String(img.src);
+      if (!isAllowedFetchUrl(src)) safe.push(img);
+      else {
+        const blobUrl = ready(src);
+        if (blobUrl) safe.push({ ...img, src: blobUrl });
+        else if (!pending.includes(src)) pending.push(src);
+      }
+    }
+    return { safe, pending };
+  }
+
+  /** Поставить безопасный artwork; если чего-то не хватает — дозагрузить и пересобрать, пока список тот же. */
+  function apply(md: MediaMetadata, list: readonly MediaImage[]): void {
+    wanted.set(md, list);
+    const { safe, pending } = rewrite(list);
+    setArtwork.call(md, safe);
+    if (!pending.length) return;
+    void Promise.allSettled(pending.map(resolve)).then(() => {
+      // приложение успело задать другой artwork — он уже обработан своим вызовом apply
+      if (wanted.get(md) === list) setArtwork.call(md, rewrite(list).safe);
+    });
+  }
+
+  const hasGithub = (list: readonly MediaImage[]) => list.some((img) => isAllowedFetchUrl(String(img.src)));
+
+  Object.defineProperty(MediaMetadata.prototype, 'artwork', {
+    ...artworkDesc,
+    set(this: MediaMetadata, v: readonly MediaImage[]) {
+      const list = Array.isArray(v) ? v : [];
+      if (hasGithub(list)) apply(this, list);
+      else {
+        wanted.delete(this);
+        setArtwork.call(this, v as MediaImage[]);
+      }
+    },
+  });
+
+  Object.defineProperty(MediaSession.prototype, 'metadata', {
+    ...metadataDesc,
+    set(this: MediaSession, md: MediaMetadata | null) {
+      // artwork из конструктора: метаданные ещё не в сессии, браузер их пока не грузит
+      if (md instanceof MediaMetadata && !wanted.has(md)) {
+        const list = getArtwork.call(md) as readonly MediaImage[];
+        if (hasGithub(list)) apply(md, list);
+      }
+      setMetadata.call(this, md);
+    },
+  });
 }

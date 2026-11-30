@@ -178,3 +178,57 @@ test('__fkcTake опрашивается: замена попадает в ис�
     )
     .toEqual([expect.objectContaining({ trackId: TRACK_IN_BASE, local: false })]);
 });
+
+test('в истории — название и исполнители, каким трек пришёл от Яндекса, если в базе их нет (патч 010)', async ({
+  context,
+  serviceWorker,
+  mockUrl,
+}) => {
+  await routeGithub(context);
+  // маршрут, добавленный позже, проверяется раньше: этот ответ — только для tracks
+  await context.route('https://api.music.yandex.ru/tracks**', (route) =>
+    route.fulfill({
+      status: 200,
+      headers: {
+        'access-control-allow-origin': new URL(route.request().headers()['origin'] ?? 'http://127.0.0.1').origin,
+        'access-control-allow-credentials': 'true',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify([
+        {
+          id: Number(TRACK_IN_BASE),
+          title: 'Песня',
+          durationMs: 180000,
+          albums: [{ id: 7, title: 'Альбом' }],
+          artists: [
+            { id: 1, name: 'Первый' },
+            { id: 2, name: 'Второй' },
+          ],
+        },
+      ]),
+    }),
+  );
+  await seed(serviceWorker); // в метаданных базы у TRACK_IN_BASE названия нет
+  const page = await context.newPage();
+  await page.goto(mockUrl);
+  await waitReady(page);
+  // приложение получило трек (список, альбом…) и прочитало ответ — renderer его запомнил
+  await page.evaluate(async (id) => {
+    const r = await fetch('https://api.music.yandex.ru/tracks?track-ids=' + id, {
+      credentials: 'include',
+      headers: { 'x-yandex-music-without-invocation-info': '1' },
+    });
+    await r.clone().json();
+  }, TRACK_IN_BASE);
+  await fileInfo(page, TRACK_IN_BASE);
+
+  await expect
+    .poll(
+      () =>
+        serviceWorker.evaluate(
+          async () => (await chrome.storage.local.get('fkc:history'))['fkc:history'] as unknown[] | undefined,
+        ),
+      { timeout: 10_000 },
+    )
+    .toEqual([expect.objectContaining({ trackId: TRACK_IN_BASE, title: 'Песня', artist: 'Первый, Второй' })]);
+});

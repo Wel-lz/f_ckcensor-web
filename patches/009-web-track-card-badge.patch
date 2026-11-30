@@ -1,0 +1,43 @@
+# Зачем: в карточке трека (data-test-id TRACK_PAGE: своя страница или окно поверх другой) нет значка
+# подмены — refreshBadges апстрима знает только строки списков и шапки альбома и исполнителя (smoke этапа 5).
+# Значок встаёт в строку «Трек» сразу после родной метки 18+, а без неё — в конец этой строки. Трек — из
+# пропа track карточки (trackIdFromTrackProp, патч 008), иначе из адреса.
+--- a/renderer.js
++++ b/renderer.js
+@@ -1605,6 +1605,28 @@
+         return !!svg && svg.getClientRects().length > 0;
+     }
+ 
++    // Карточка трека: значок в строке «Трек» (ENTITY_NAME) после родной метки 18+
++    function updateTrackCard(card) {
++        const header = card.querySelector('[data-test-id="ENTITY_HEADER"]') || card;
++        let badge = header.querySelector('[' + BADGE_ATTR + '][data-fkc-card]');
++        const btn = card.querySelector('[data-test-id="' + TRACK_HEADER_MENU_BUTTON + '"]');
++        const id = (btn && trackIdFromTrackProp(btn)) || pageParam('trackId');
++        const name = header.querySelector('[data-test-id="ENTITY_NAME"]');
++        if (!name || !isTrackSpoofed(id) || hasAddonBadge(header)) {
++            if (badge) badge.remove();
++            return;
++        }
++        if (!badge) {
++            badge = makeBadge('Трек был подменён F_ckCensor');
++            badge.setAttribute('data-fkc-card', '');
++            badge.style.verticalAlign = 'middle';
++        }
++        const mark = name.querySelector('svg[data-test-id="EXPLICIT_MARK_ICON"]:not([data-fkc-icon])');
++        const after = mark && mark.parentElement !== name ? mark.parentElement : mark;
++        if (after) { if (after.nextElementSibling !== badge) after.after(badge); }
++        else if (name.lastElementChild !== badge) name.appendChild(badge);
++    }
++
+     function updateTrackTitle(title) {
+         let badge = title.querySelector(':scope > [' + BADGE_ATTR + ']');
+         if (!isTrackSpoofed(trackIdFromTitle(title)) || hasAddonBadge(title)) {
+@@ -1650,6 +1672,7 @@
+ 
+     function refreshBadges() {
+         document.querySelectorAll('[class*="Meta_titleContainer__"]').forEach(updateTrackTitle);
++        document.querySelectorAll('[data-test-id="TRACK_PAGE"]').forEach(updateTrackCard);
+ 
+         const m = getMeta();
+         const enabled = window.__fkCensorEnabled === true;
