@@ -1,0 +1,27 @@
+# Зачем: веб-клиент читает ответы API через response.clone() (каждый ответ — дважды). Свой ответ
+# fakeJsonResponse получает адрес через defineProperty на экземпляре, а clone() его теряет (url === ""),
+# и подмена такой копии не применяется. Пример: блок альбомов исполнителя без своих альбомов
+# (сервер отвечает 404 → пустой блок → альбомы из базы не вставляются). Адрес переживает clone().
+# Кандидат в PR апстриму (десктопу не вредит).
+--- a/renderer.js
++++ b/renderer.js
+@@ -561,11 +561,17 @@
+ 
+     // Ответ без сети: у Response нельзя задать url, поэтому ставим его свойством,
+     // чтобы ответ прошёл через подмену метаданных как настоящий
+-    function fakeJsonResponse(url, body, status) {
+-        const r = new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
++    // адрес должен пережить clone(): веб-клиент читает ответы через копию
++    function withUrl(r, url) {
+         Object.defineProperty(r, 'url', { value: url });
++        const clone = r.clone;
++        Object.defineProperty(r, 'clone', { value: function() { return withUrl(clone.call(this), url); } });
+         return r;
+     }
++    function fakeJsonResponse(url, body, status) {
++        const r = new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });
++        return withUrl(r, url);
++    }
+ 
+     // свои треки пользователя или из базы; база меняется редко — ответ про неё запоминаем
+     let baseCustomFor = null, baseCustomHas = false;

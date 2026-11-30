@@ -77,7 +77,7 @@ test('обычные картинки не трогаются', async ({ context
   expect(src).toBe('data:image/gif;base64,R0lGODlhAQABAAAAACw=');
 });
 
-test('«не найдено» для удалённого трека из базы: плашка со ссылкой на исполнителя', async ({
+test('«не найдено» для удалённого трека из базы: карточка в блоке страницы со ссылкой на исполнителя', async ({
   context,
   serviceWorker,
   mockUrl,
@@ -86,16 +86,25 @@ test('«не найдено» для удалённого трека из баз
   const page = await context.newPage();
   await page.goto(mockUrl + 'track/' + DELETED_TRACK);
 
-  const banner = page.locator('#fkc-web-notfound');
-  await expect(banner).toBeVisible();
-  await expect(banner).toContainText('«Отсиди» — Овсянкин');
-  await expect(banner.getByRole('link')).toHaveAttribute('href', '/artist/' + DELETED_ARTIST.id);
+  const card = page.locator('#fkc-web-notfound');
+  await expect(card).toBeVisible();
+  await expect(card).toContainText('Трек удалён из Яндекс Музыки');
+  await expect(card).toContainText('«Отсиди» · Овсянкин');
+  const link = card.getByRole('link', { name: 'Открыть: Овсянкин' });
+  await expect(link).toHaveAttribute('href', '/artist/' + DELETED_ARTIST.id);
 
-  // закрыли — не возвращается на этой странице
-  await banner.getByRole('button', { name: 'Закрыть' }).click();
-  await expect(banner).toHaveCount(0);
+  // карточка — первой в блоке «Ничего не нашлось» (по центру вместе с ним), а не поверх страницы
+  expect(
+    await page.evaluate(() => {
+      const c = document.getElementById('fkc-web-notfound')!;
+      return { first: c.parentElement?.firstElementChild === c, nextText: c.nextElementSibling?.textContent };
+    }),
+  ).toEqual({ first: true, nextText: 'Ничего не нашлось' });
+
+  // перерисовка страницы не плодит копии
+  await page.evaluate(() => document.body.appendChild(document.createElement('span')));
   await page.waitForTimeout(800);
-  await expect(banner).toHaveCount(0);
+  await expect(card).toHaveCount(1);
 });
 
 test('«не найдено» для релиза не из базы и на паузе — без плашки', async ({ context, serviceWorker, mockUrl }) => {
@@ -129,4 +138,59 @@ test('контроль: слушатель нарушений CSP ловит к�
     document.body.appendChild(div);
   }, COVER);
   await expect.poll(violations).toEqual([expect.stringMatching(/^img-src https:\/\/raw\.githubusercontent\.com\//)]);
+});
+
+test('блок альбомов исполнителя без своих альбомов (404) читается через clone() и дозапрашивает альбомы базы', async ({
+  context,
+  serviceWorker,
+  mockUrl,
+}) => {
+  const ARTIST = '777';
+  const ALBUM = '2000000001';
+  const albumPosts: string[] = [];
+  await context.route('https://api.music.yandex.ru/**', async (route) => {
+    const req = route.request();
+    const cors = {
+      'access-control-allow-origin': req.headers()['origin'] ?? '*',
+      'access-control-allow-credentials': 'true',
+      'access-control-allow-headers': '*',
+      'content-type': 'application/json',
+    };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const url = new URL(req.url());
+    if (url.pathname === `/artists/${ARTIST}/blocks/artist-albums`)
+      return route.fulfill({ status: 404, headers: cors });
+    if (url.pathname === '/albums' && req.method() === 'POST') {
+      albumPosts.push(url.searchParams.get('album-ids') ?? '');
+      return route.fulfill({
+        status: 200,
+        headers: cors,
+        body: JSON.stringify({
+          result: [{ id: Number(ALBUM), title: 'Смирись и расслабься!', artists: [{ id: 453589, name: 'В. С.' }] }],
+        }),
+      });
+    }
+    return route.fulfill({ status: 200, headers: cors, body: '{"result":{}}' });
+  });
+  await seed(serviceWorker, {
+    meta: {
+      albums: { [ALBUM]: { title: 'Смирись и расслабься!', artists: [{ id: 453589, name: 'В. С.' }] } },
+      insertions: { [ARTIST]: { tracks: [], albums: [{ releaseId: ALBUM }] } },
+    },
+  });
+  const page = await context.newPage();
+  await page.goto(mockUrl);
+  await waitReady(page);
+
+  const res = await page.evaluate(async (url) => {
+    const r = await fetch(url, { credentials: 'include', headers: { 'x-yandex-music-without-invocation-info': '1' } });
+    const copy = r.clone(); // так читает ответы веб-клиент
+    const body = (await copy.json()) as { items?: { data?: { album?: { id?: unknown } } }[] };
+    return { status: r.status, cloneUrl: copy.url, ids: (body.items ?? []).map((i) => String(i.data?.album?.id)) };
+  }, `https://api.music.yandex.ru/artists/${ARTIST}/blocks/artist-albums`);
+
+  expect(res.status).toBe(200);
+  expect(res.cloneUrl).toBe(`https://api.music.yandex.ru/artists/${ARTIST}/blocks/artist-albums`);
+  expect(albumPosts).toEqual([ALBUM]);
+  expect(res.ids).toEqual([ALBUM]);
 });

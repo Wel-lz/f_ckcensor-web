@@ -66,6 +66,8 @@ export const TINY_PNG = Buffer.from(
 export interface SeedOptions {
   enabled?: boolean;
   reachable?: boolean;
+  /** Дополнительные поля метаданных базы (слияние по разделам). */
+  meta?: Partial<Record<'tracks' | 'albums' | 'artists' | 'insertions' | 'trackAlbums', Record<string, unknown>>>;
 }
 
 /** Кладёт базу и состояние в chrome.storage.local расширения (в тестовой сборке SW GitHub не трогает). */
@@ -73,11 +75,11 @@ export async function seed(sw: Worker, opts: SeedOptions = {}): Promise<void> {
   const list = {
     replacements: { [TRACK_IN_BASE]: { url: RAW + TRACK_IN_BASE } },
     meta: {
-      tracks: { [DELETED_TRACK]: { title: 'Отсиди', artists: [DELETED_ARTIST] } },
-      albums: {},
-      artists: {},
-      insertions: {},
-      trackAlbums: {},
+      tracks: { [DELETED_TRACK]: { title: 'Отсиди', artists: [DELETED_ARTIST] }, ...opts.meta?.tracks },
+      albums: { ...opts.meta?.albums },
+      artists: { ...opts.meta?.artists },
+      insertions: { ...opts.meta?.insertions },
+      trackAlbums: { ...opts.meta?.trackAlbums },
     },
     hash: 'test',
     sha: null,
