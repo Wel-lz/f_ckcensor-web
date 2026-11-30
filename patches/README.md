@@ -13,3 +13,4 @@
 | `001-web-api-prefix.patch` | Веб ходит в `api.music.yandex.ru`, а не в `.net` (ADR-007) |
 | `002-web-api-auth.patch` | Авторизация по cookie: заголовки клиента запоминаются по `x-yandex-music-client`, `apiFetch` шлёт запросы с `credentials:'include'` (ADR-007) |
 | `003-web-media-resolver.patch` | Адрес звука превращается в `blob:` через `window.__fkcResolveMedia`; если скачать не вышло — играет оригинал (ADR-006) |
+| `004-web-routes.patch` | Веб адресует страницы путём (`/album/<id>/track/<id>`), десктоп — параметрами (`?albumId=&trackId=`). `routeParam` понимает оба формата: значки подменённых треков (B-002), «сейчас играет», меню, обновление страницы альбома |

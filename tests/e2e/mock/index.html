@@ -6,6 +6,19 @@
   </head>
   <body>
     <p>Mock-страница для тестов FckCensor Web.</p>
+    <!-- Строки треков в разметке веба (снято владельцем 2026-11-30): адреса /album/<id>/track/<id> -->
+    <ul id="tracks">
+      <li>
+        <div class="Meta_titleContainer__gDuXr" data-mock-track="1001">
+          <a data-test-id="TRACK_TITLE" href="/album/1/track/1001"><span>Трек из базы</span></a>
+        </div>
+      </li>
+      <li>
+        <div class="Meta_titleContainer__gDuXr" data-mock-track="2002">
+          <a data-test-id="TRACK_TITLE" href="/album/1/track/2002"><span>Трек не из базы</span></a>
+        </div>
+      </li>
+    </ul>
     <script src="mock-app.js"></script>
   </body>
 </html>
