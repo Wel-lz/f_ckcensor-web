@@ -1,0 +1,41 @@
+# Зачем: на паузе звёздочка «Собрать без цензуры» и пункты меню оставались (smoke 6.3), хотя собрать нечего:
+# замены выключены пользователем. Теперь на паузе их нет; после включения кнопка возвращается сразу
+# (проверка и при обновлении значков, которое page-shim вызывает при смене состояния).
+# При «GitHub недоступен» кнопка остаётся, а сборка отказывает с пояснением (патч 013).
+--- a/renderer.js
++++ b/renderer.js
+@@ -1718,7 +1718,7 @@
+         if (badgeTimer) return;
+         badgeTimer = setTimeout(() => {
+             badgeTimer = null;
+-            try { refreshBadges(); } catch (e) { console.error('[F_ckCensor] значки:', e && e.message); }
++            try { refreshBadges(); injectUncensoredButton(); } catch (e) { console.error('[F_ckCensor] значки:', e && e.message); }
+         }, 300);
+     }
+     window.__fkcBadgesRefresh = scheduleBadges;
+@@ -2740,6 +2740,7 @@
+     // Кнопка «Собрать без цензуры» (звёздочка, как у заменённых треков) в ряду кнопок шапки
+     // «Мне нравится» и альбома: копия соседней кнопки «…», чтобы выглядела как родная
+     function uncensoredContext() {
++        if (window.__fkCensorEnabled !== true) return null; // на паузе кнопки нет (патч 014)
+         const albumId = pageParam('albumId') || '';
+         if (location.pathname.startsWith('/album') && isNum(albumId) && !pageParam('trackId')) return { albumId };
+         if (location.pathname.startsWith('/playlists') && (pageParam('playlistUuid') || '').startsWith('lk.')) return { likes: true };
+@@ -2791,7 +2792,7 @@
+         document.querySelectorAll('[data-test-id="PLAYLIST_CONTEXT_MENU"]').forEach((menu) => {
+             if (menu.querySelector('[data-fkc-menuitem]')) return;
+             // только у своего «Мне нравится»
+-            if (!location.pathname.startsWith('/playlists') || !(pageParam('playlistUuid') || '').startsWith('lk.')) return;
++            if (window.__fkCensorEnabled !== true || !location.pathname.startsWith('/playlists') || !(pageParam('playlistUuid') || '').startsWith('lk.')) return;
+             const items = [...menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];
+             if (!items.length) return;
+             const item = makeMenuItem(items, 'Собрать без цензуры', () => openUncensoredDialog({ likes: true }));
+@@ -2812,7 +2813,7 @@
+             const ugcItem = makeMenuItem(items, 'Собрать без цензуры', () => openUncensoredDialog({ albumId }));
+             const last = items[items.length - 1];
+             last.parentElement.insertBefore(item, last);
+-            last.parentElement.insertBefore(ugcItem, last);
++            if (window.__fkCensorEnabled === true) last.parentElement.insertBefore(ugcItem, last);
+         });
+     }
+ 

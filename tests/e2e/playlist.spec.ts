@@ -19,6 +19,16 @@ interface Seen {
   upload: Buffer[];
   ugcChange: unknown[];
   diffs: unknown[];
+  /** id треков плейлиста (*) на стороне «Яндекса» сейчас. */
+  playlist: () => string[];
+}
+
+interface Diff {
+  op: 'insert' | 'delete';
+  at?: number;
+  from?: number;
+  to?: number;
+  tracks: { id: string }[];
 }
 
 const cors = (origin: string | undefined) => ({
@@ -28,9 +38,32 @@ const cors = (origin: string | undefined) => ({
   'access-control-allow-methods': 'GET, POST',
 });
 
-/** «Яндекс»: свой uid, «Мне нравится» из трека базы и обычного трека, пустой список плейлистов. */
+/** Через сколько «Яндекс» обрабатывает загруженный файл (мс). */
+const PROCESSING_MS = 1500;
+
+/**
+ * «Яндекс»: свой uid, «Мне нравится» — обычный трек и трек базы, пустой список плейлистов. Загрузка — как
+ * наблюдал владелец (smoke 6.5): обработанную Яндекс сам кладёт в начало плейлиста, а вставка ещё не
+ * обработанной пропадает.
+ */
 async function routeAll(context: BrowserContext): Promise<Seen> {
-  const seen: Seen = { api: [], github: [], upload: [], ugcChange: [], diffs: [] };
+  const plTracks: { id: number }[] = [];
+  const seen: Seen = {
+    api: [],
+    github: [],
+    upload: [],
+    ugcChange: [],
+    diffs: [],
+    playlist: () => (tick(), plTracks.map((t) => String(t.id))),
+  };
+  let processedAt = 0;
+  let processed = false;
+  const tick = () => {
+    if (processedAt && !processed && Date.now() >= processedAt) {
+      processed = true;
+      plTracks.unshift({ id: Number(UGC_ID) });
+    }
+  };
   await context.route(/^https:\/\/raw\.githubusercontent\.com\//, (route) => {
     seen.github.push({ url: route.request().url(), cookie: 'cookie' in route.request().headers() });
     return route.fulfill({
@@ -42,6 +75,7 @@ async function routeAll(context: BrowserContext): Promise<Seen> {
     const h = cors(route.request().headers()['origin']);
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: h });
     seen.upload.push(route.request().postDataBuffer() ?? Buffer.alloc(0));
+    processedAt = Date.now() + PROCESSING_MS;
     return route.fulfill({ status: 200, headers: h, body: 'ok' });
   });
   await context.route(API + '**', (route) => {
@@ -57,12 +91,12 @@ async function routeAll(context: BrowserContext): Promise<Seen> {
         kind: 3,
         revision: 9,
         tracks: [
+          { id: Number(TRACK_NOT_IN_BASE), albumId: 2, track: { id: TRACK_NOT_IN_BASE, title: 'Обычный' } },
           {
             id: Number(TRACK_IN_BASE),
             albumId: 1,
             track: { id: TRACK_IN_BASE, title: 'Без цензуры', artists: [{ name: 'Исполнитель' }], albums: [{ id: 1 }] },
           },
-          { id: Number(TRACK_NOT_IN_BASE), albumId: 2, track: { id: TRACK_NOT_IN_BASE, title: 'Обычный' } },
         ],
       };
     } else if (path === `users/${UID}/playlists/list`) result = [];
@@ -70,10 +104,21 @@ async function routeAll(context: BrowserContext): Promise<Seen> {
       result = { kind: KIND, title: 'Мне нравится (*)', playlistUuid: PL_UUID, revision: 1, tracks: [] };
     } else if (path === 'loader/upload-url') result = { 'post-target': UPLOAD, 'ugc-track-id': UGC_ID };
     else if (path === `ugc/tracks/${UGC_ID}/change`) seen.ugcChange.push(req.postDataJSON());
-    else if (path === `users/${UID}/playlists/${KIND}`) result = { kind: KIND, revision: 1, tracks: [] };
-    else if (path === `users/${UID}/playlists/${KIND}/change-relative`) {
-      seen.diffs.push(JSON.parse(new URLSearchParams(req.postData() ?? '').get('diff') ?? 'null'));
-      result = { kind: KIND, revision: 2, tracks: [] };
+    else if (path === `users/${UID}/playlists/${KIND}`) {
+      tick();
+      result = { kind: KIND, revision: 1, tracks: plTracks };
+    } else if (path === `users/${UID}/playlists/${KIND}/change-relative`) {
+      const diff = JSON.parse(new URLSearchParams(req.postData() ?? '').get('diff') ?? '[]') as Diff[];
+      seen.diffs.push(diff);
+      tick();
+      for (const d of diff) {
+        if (d.op === 'delete') plTracks.splice(d.from!, d.to! - d.from!);
+        else {
+          const ok = d.tracks.filter((t) => processed || t.id !== UGC_ID); // необработанная пропадает
+          plTracks.splice(d.at!, 0, ...ok.map((t) => ({ id: Number(t.id) })));
+        }
+      }
+      result = { kind: KIND, revision: 2, tracks: plTracks };
     }
     return route.fulfill({
       status: 200,
@@ -141,10 +186,11 @@ test('«Собрать без цензуры» в «Мне нравится»: �
   expect(seen.upload[0]!.includes(FAKE_MP3)).toBe(true);
   expect(seen.ugcChange).toEqual([{ title: 'Без цензуры', artist: 'Исполнитель' }]);
   expect(seen.api).toContain(`POST users/${UID}/playlists/create`);
-  // заменённый трек — своей загрузкой, обычный — как есть, порядок — как в «Мне нравится»
-  expect(seen.diffs).toEqual([
-    [{ op: 'insert', at: 0, tracks: [{ id: UGC_ID }, { id: TRACK_NOT_IN_BASE, albumId: '2' }] }],
-  ]);
+  // заменённый трек — своей загрузкой, обычный — как есть, порядок — как в «Мне нравится». Загрузку дождались
+  // (патч 015), иначе её вставка пропала бы, а сама она позже встала бы в начало
+  expect(seen.playlist()).toEqual([TRACK_NOT_IN_BASE, UGC_ID]);
+  await page.waitForTimeout(PROCESSING_MS);
+  expect(seen.playlist()).toEqual([TRACK_NOT_IN_BASE, UGC_ID]);
 
   await page.getByRole('button', { name: 'Открыть плейлист' }).click();
   await expect.poll(() => page.evaluate(() => location.pathname)).toBe('/playlists/' + PL_UUID);
@@ -187,4 +233,23 @@ test('подмена не работает (GitHub недоступен) — «�
   expect(mutating(seen)).toEqual([]);
   expect(seen.github).toEqual([]);
   expect(seen.upload).toEqual([]);
+});
+
+test('на паузе звёздочки нет; после включения появляется без перезагрузки (патч 014)', async ({
+  context,
+  serviceWorker,
+  mockUrl,
+}) => {
+  await routeAll(context);
+  await seed(serviceWorker, { enabled: false });
+  const page = await context.newPage();
+  await page.goto(mockUrl);
+  await waitReady(page, false);
+  await page.waitForFunction(() => performance.now() > 700);
+  await openLikesPage(page);
+  await page.waitForTimeout(1000);
+  await expect(page.locator('[data-fkc-ugc-btn]')).toHaveCount(0);
+
+  await serviceWorker.evaluate(() => chrome.storage.local.set({ 'fkc:settings': { enabled: true } }));
+  await expect(page.locator('#header-controls [data-fkc-ugc-btn]')).toHaveCount(1);
 });

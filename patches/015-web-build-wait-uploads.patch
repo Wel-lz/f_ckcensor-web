@@ -1,0 +1,66 @@
+# Зачем: после первой сборки альбома часть заменённых треков оказалась в начале плейлиста (*), а не на своих
+# местах (smoke 6.5); повторная сборка, без новых загрузок, порядок исправила. Загрузку Яндекс сам кладёт в
+# плейлист — сверху — когда обработает файл, а вставка ещё не обработанной загрузки пропадает. Перед
+# расстановкой ждём, пока все новые загрузки появятся в плейлисте (до UGC_WAIT_MS). Не дождались —
+# расставляем как есть и говорим, что нажать «Собрать» ещё раз. Кандидат в PR апстриму.
+--- a/renderer.js
++++ b/renderer.js
+@@ -2550,6 +2550,21 @@
+         return alive;
+     }
+ 
++    // Новые загрузки: обработанную Яндекс сам добавляет в плейлист. Ждём, пока появятся все;
++    // возвращает, сколько не дождались (патч 015)
++    const UGC_WAIT_MS = 90000;
++    async function waitUploads(uid, kind, ids, step) {
++        const until = Date.now() + UGC_WAIT_MS;
++        for (;;) {
++            const cur = await getPlaylist(uid, kind);
++            const have = new Set((cur.tracks || []).map((e) => String(idOf(e))));
++            const left = ids.filter((id) => !have.has(id)).length;
++            if (!left || Date.now() >= until) return left;
++            step('Яндекс обрабатывает загруженные треки: готово ' + (ids.length - left) + ' из ' + ids.length + '…');
++            await new Promise((r) => setTimeout(r, 3000));
++        }
++    }
++
+     // сборка плейлиста key/title из треков source; step — подписи хода работы
+     async function buildUncensored(uid, key, title, source, step, plCover) {
+         const items = [];
+@@ -2596,6 +2611,7 @@
+                 } else {
+                     try {
+                         it.id = await uploadUgc(uid, pl.kind, it);
++                        it.fresh = true;
+                         map[it.src] = { ugc: it.id, url: it.url };
+                         saveUgcMap(map);
+                         uploaded++;
+@@ -2610,6 +2626,9 @@
+         };
+         await Promise.all([worker(), worker()]);
+ 
++        // загруженное только что — ждём, пока Яндекс обработает: иначе оно встанет в начало (патч 015)
++        const fresh = ugcItems.filter((x) => x.fresh).map((x) => String(x.id));
++        const pending = fresh.length ? await waitUploads(uid, pl.kind, fresh, step) : 0;
+         // порядок — как в источнике
+         const want = items.filter((x) => x.id).map((x) => (x.albumId ? { id: x.id, albumId: x.albumId } : { id: x.id }));
+         let cur = await getPlaylist(uid, pl.kind);
+@@ -2645,7 +2664,7 @@
+                 } catch (_) {}
+             }
+         }
+-        return { total: want.length, ugc: ugcItems.length - failed, uploaded, reused, failed, skipped, stop: stop && stop.message, uuid: pl.playlistUuid, kind: pl.kind };
++        return { pending, total: want.length, ugc: ugcItems.length - failed, uploaded, reused, failed, skipped, stop: stop && stop.message, uuid: pl.playlistUuid, kind: pl.kind };
+     }
+ 
+     // what: { likes: true } или { albumId }
+@@ -2716,7 +2735,8 @@
+                     + (r.uploaded ? ' (загружено сейчас ' + r.uploaded + ')' : '')
+                     + (r.failed ? '. Не загрузилось: ' + r.failed : '')
+                     + (r.stop ? '. ' + r.stop : '')
+-                    + (r.skipped ? '. Пропущено своих треков без файла: ' + r.skipped : '') + '.';
++                    + (r.skipped ? '. Пропущено своих треков без файла: ' + r.skipped : '')
++                    + (r.pending ? '. Яндекс ещё обрабатывает загруженные треки (' + r.pending + '): они встанут в начало плейлиста — через минуту нажмите «Собрать» ещё раз' : '') + '.';
+                 go.textContent = 'Открыть плейлист';
+                 go.disabled = false;
+                 cancel.textContent = 'Закрыть';

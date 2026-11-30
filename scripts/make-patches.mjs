@@ -609,3 +609,89 @@ makePatch(
     ],
   ],
 );
+
+makePatch(
+  '014-web-build-hidden-on-pause.patch',
+  [
+    'Зачем: на паузе звёздочка «Собрать без цензуры» и пункты меню оставались (smoke 6.3), хотя собрать нечего:',
+    'замены выключены пользователем. Теперь на паузе их нет; после включения кнопка возвращается сразу',
+    '(проверка и при обновлении значков, которое page-shim вызывает при смене состояния).',
+    'При «GitHub недоступен» кнопка остаётся, а сборка отказывает с пояснением (патч 013).',
+  ],
+  [
+    [
+      '    function uncensoredContext() {',
+      [
+        '    function uncensoredContext() {',
+        '        if (window.__fkCensorEnabled !== true) return null; // на паузе кнопки нет (патч 014)',
+      ].join('\n'),
+    ],
+    [
+      "            if (!location.pathname.startsWith('/playlists') || !(pageParam('playlistUuid') || '').startsWith('lk.')) return;",
+      "            if (window.__fkCensorEnabled !== true || !location.pathname.startsWith('/playlists') || !(pageParam('playlistUuid') || '').startsWith('lk.')) return;",
+    ],
+    [
+      '            last.parentElement.insertBefore(ugcItem, last);',
+      '            if (window.__fkCensorEnabled === true) last.parentElement.insertBefore(ugcItem, last);',
+    ],
+    ['            try { refreshBadges(); }', '            try { refreshBadges(); injectUncensoredButton(); }'],
+  ],
+);
+
+makePatch(
+  '015-web-build-wait-uploads.patch',
+  [
+    'Зачем: после первой сборки альбома часть заменённых треков оказалась в начале плейлиста (*), а не на своих',
+    'местах (smoke 6.5); повторная сборка, без новых загрузок, порядок исправила. Загрузку Яндекс сам кладёт в',
+    'плейлист — сверху — когда обработает файл, а вставка ещё не обработанной загрузки пропадает. Перед',
+    'расстановкой ждём, пока все новые загрузки появятся в плейлисте (до UGC_WAIT_MS). Не дождались —',
+    'расставляем как есть и говорим, что нажать «Собрать» ещё раз. Кандидат в PR апстриму.',
+  ],
+  [
+    [
+      '    // сборка плейлиста key/title из треков source; step — подписи хода работы',
+      [
+        '    // Новые загрузки: обработанную Яндекс сам добавляет в плейлист. Ждём, пока появятся все;',
+        '    // возвращает, сколько не дождались (патч 015)',
+        '    const UGC_WAIT_MS = 90000;',
+        '    async function waitUploads(uid, kind, ids, step) {',
+        '        const until = Date.now() + UGC_WAIT_MS;',
+        '        for (;;) {',
+        '            const cur = await getPlaylist(uid, kind);',
+        '            const have = new Set((cur.tracks || []).map((e) => String(idOf(e))));',
+        '            const left = ids.filter((id) => !have.has(id)).length;',
+        '            if (!left || Date.now() >= until) return left;',
+        "            step('Яндекс обрабатывает загруженные треки: готово ' + (ids.length - left) + ' из ' + ids.length + '…');",
+        '            await new Promise((r) => setTimeout(r, 3000));',
+        '        }',
+        '    }',
+        '',
+        '    // сборка плейлиста key/title из треков source; step — подписи хода работы',
+      ].join('\n'),
+    ],
+    [
+      '                        it.id = await uploadUgc(uid, pl.kind, it);',
+      [
+        '                        it.id = await uploadUgc(uid, pl.kind, it);',
+        '                        it.fresh = true;',
+      ].join('\n'),
+    ],
+    [
+      '        // порядок — как в источнике',
+      [
+        '        // загруженное только что — ждём, пока Яндекс обработает: иначе оно встанет в начало (патч 015)',
+        '        const fresh = ugcItems.filter((x) => x.fresh).map((x) => String(x.id));',
+        '        const pending = fresh.length ? await waitUploads(uid, pl.kind, fresh, step) : 0;',
+        '        // порядок — как в источнике',
+      ].join('\n'),
+    ],
+    ['        return { total: want.length, ugc:', '        return { pending, total: want.length, ugc:'],
+    [
+      "                    + (r.skipped ? '. Пропущено своих треков без файла: ' + r.skipped : '') + '.';",
+      [
+        "                    + (r.skipped ? '. Пропущено своих треков без файла: ' + r.skipped : '')",
+        "                    + (r.pending ? '. Яндекс ещё обрабатывает загруженные треки (' + r.pending + '): они встанут в начало плейлиста — через минуту нажмите «Собрать» ещё раз' : '') + '.';",
+      ].join('\n'),
+    ],
+  ],
+);
