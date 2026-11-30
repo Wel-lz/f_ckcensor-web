@@ -377,3 +377,53 @@ makePatch(
     ],
   ],
 );
+
+makePatch(
+  '008-web-track-card-menu.patch',
+  [
+    'Зачем: в карточке трека (TrackModal, адрес /album/<id>/track/<id>) у меню «⋯» нет data-test-id, его',
+    'открывает кнопка TRACK_HEADER_CONTEXT_MENU_BUTTON. Пункт «Подменить трек» туда не добавлялся (smoke 4.10).',
+    'Ссылки рядом с кнопкой ведут на похожие треки, поэтому id берём из адреса страницы (pageParam).',
+    'Снято владельцем 2026-11-30. Кандидат в PR апстриму, если у десктопа та же карточка.',
+  ],
+  [
+    [
+      [
+        '    function trackIdForMenu(menu) {',
+        "        const holder = menu.closest('[aria-labelledby]');",
+        "        const btn = holder && document.getElementById(holder.getAttribute('aria-labelledby'));",
+        '        if (!btn) return null;',
+        '',
+      ].join('\n'),
+      [
+        '    function trackIdForMenu(menu) {',
+        "        const holder = menu.closest('[aria-labelledby]');",
+        "        const btn = holder && document.getElementById(holder.getAttribute('aria-labelledby'));",
+        '        if (!btn) return null;',
+        '        // карточка трека: трек — тот, чья страница открыта (ссылки рядом — на похожие треки)',
+        "        if (btn.getAttribute('data-test-id') === TRACK_HEADER_MENU_BUTTON) return pageParam('trackId');",
+        '',
+      ].join('\n'),
+    ],
+    [
+      [
+        '    function injectTrackMenus() {',
+        '        document.querySelectorAll(\'[data-test-id="TRACK_CONTEXT_MENU"], [data-test-id="VIBE_CONTEXT_MENU"]\').forEach((menu) => {',
+      ].join('\n'),
+      [
+        '    // Меню «⋯» карточки трека: без data-test-id, открывается этой кнопкой',
+        "    const TRACK_HEADER_MENU_BUTTON = 'TRACK_HEADER_CONTEXT_MENU_BUTTON';",
+        '    function isTrackHeaderMenu(menu) {',
+        "        const holder = menu.closest('[aria-labelledby]');",
+        "        const btn = holder && document.getElementById(holder.getAttribute('aria-labelledby'));",
+        "        return !!btn && btn.getAttribute('data-test-id') === TRACK_HEADER_MENU_BUTTON;",
+        '    }',
+        '',
+        '    function injectTrackMenus() {',
+        '        const menus = [...document.querySelectorAll(\'[data-test-id="TRACK_CONTEXT_MENU"], [data-test-id="VIBE_CONTEXT_MENU"]\')];',
+        '        for (const m of document.querySelectorAll(\'[role="menu"]\')) if (!menus.includes(m) && isTrackHeaderMenu(m)) menus.push(m);',
+        '        menus.forEach((menu) => {',
+      ].join('\n'),
+    ],
+  ],
+);
