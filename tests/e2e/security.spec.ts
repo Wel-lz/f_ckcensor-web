@@ -115,3 +115,41 @@ test('мост не скачивает ничего, кроме raw.githubuserco
   await page.waitForTimeout(500);
   expect(requested.filter((u) => !u.startsWith('https://api.music.yandex.ru/'))).toEqual([]);
 });
+
+test('запросы страницы к очередям жалоб (*.supabase.co) отклоняются до сети (ADR-008, патч 007)', async ({
+  context,
+  serviceWorker,
+  mockUrl,
+}) => {
+  const hits: string[] = [];
+  await context.route(/supabase\.co/, (route) => {
+    hits.push(route.request().url());
+    return route.fulfill({ status: 201, body: '' });
+  });
+  await seed(serviceWorker);
+  const page = await context.newPage();
+  await page.goto(mockUrl);
+  await waitReady(page);
+  const res = await page.evaluate(async () => {
+    const violations: string[] = [];
+    document.addEventListener('securitypolicyviolation', (e) => violations.push(e.blockedURI));
+    const out: string[] = [];
+    for (const url of [
+      'https://pzomqvgckpgkshxhpite.supabase.co/rest/v1/reported_tracks',
+      'https://mrqlfhiqjinueibsxnof.supabase.co/rest/v1/reports',
+    ]) {
+      try {
+        await fetch(url, { method: 'POST', body: '{"track_id":1}' });
+        out.push('sent');
+      } catch (e) {
+        out.push(String(e));
+      }
+    }
+    await new Promise((ok) => setTimeout(ok, 100));
+    return { out, violations };
+  });
+  // отклонил page-shim, а не CSP стенда: нарушения CSP нет, сообщение наше
+  expect(res.out).toEqual([expect.stringContaining('ADR-008'), expect.stringContaining('ADR-008')]);
+  expect(res.violations).toEqual([]);
+  expect(hits).toEqual([]);
+});

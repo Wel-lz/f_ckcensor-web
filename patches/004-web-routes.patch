@@ -1,0 +1,148 @@
+# Зачем: десктопный клиент адресует страницы параметрами (/album?albumId=…&trackId=…, /playlists?playlistUuid=…),
+# а веб — путём (/album/5265133/track/40498600, /artist/<id>, /playlists/<uuid>). Без этого в вебе не находятся
+# id трека/альбома/исполнителя: нет значков подменённых треков (BACKLOG B-002), «сейчас играет», пунктов меню
+# и обновления страницы альбома. routeParam понимает оба формата. Кандидат в PR апстриму (без вреда десктопу).
+--- a/renderer.js
++++ b/renderer.js
+@@ -2,6 +2,20 @@
+     if (window.__fkCensorInjected) return;
+     window.__fkCensorInjected = true;
+ 
++    // Веб-порт: id из адреса страницы в обоих форматах — ?trackId=123 (десктоп) и /track/123 (веб)
++    const ROUTE_SEGMENT = { trackId: 'track', albumId: 'album', artistId: 'artist', playlistUuid: 'playlists' };
++    function routeParam(href, name) {
++        try {
++            const u = new URL(href, location.href);
++            const q = u.searchParams.get(name);
++            if (q) return q;
++            const parts = u.pathname.split('/').filter(Boolean);
++            const i = parts.lastIndexOf(ROUTE_SEGMENT[name]);
++            return i >= 0 && parts[i + 1] ? decodeURIComponent(parts[i + 1]) : null;
++        } catch (_) { return null; }
++    }
++    const pageParam = (name) => routeParam(location.href, name);
++
+     // Читаем список при каждом вызове: синхронизация обновляет только window.__fkCensorReplacements
+     function getReplacementUrl(trackId) {
+         if (!trackId) return null;
+@@ -62,11 +76,8 @@
+             let trackId = '', albumId = '';
+             const link = document.querySelector('[class*="CommonLayout_playerBar__"] a[data-test-id="TRACK_TITLE"]');
+             if (link) {
+-                try {
+-                    const q = new URL(link.getAttribute('href'), location.href).searchParams;
+-                    trackId = q.get('trackId') || '';
+-                    albumId = q.get('albumId') || '';
+-                } catch (_) {}
++                trackId = routeParam(link.getAttribute('href'), 'trackId') || '';
++                albumId = routeParam(link.getAttribute('href'), 'albumId') || '';
+             }
+             if (!trackId) trackId = trackIdFromFiber(document.querySelector('[data-test-id="VIBE_PLAYERBAR"]')) || '';
+             const playing = ms.playbackState !== 'paused';
+@@ -1472,10 +1483,9 @@
+     }
+ 
+     function trackIdFromTitle(title) {
+-        const a = title.querySelector('a[data-test-id="TRACK_TITLE"], a[href*="trackId="]');
++        const a = title.querySelector('a[data-test-id="TRACK_TITLE"], a[href*="trackId="], a[href*="/track/"]');
+         if (!a) return null;
+-        try { return new URL(a.getAttribute('href'), location.href).searchParams.get('trackId'); }
+-        catch (_) { return null; }
++        return routeParam(a.getAttribute('href'), 'trackId');
+     }
+ 
+     // Разметка как у родной метки 18+: минифицированные классы берём у неё же,
+@@ -1620,11 +1630,10 @@
+     function refreshBadges() {
+         document.querySelectorAll('[class*="Meta_titleContainer__"]').forEach(updateTrackTitle);
+ 
+-        const params = new URLSearchParams(location.search);
+         const m = getMeta();
+         const enabled = window.__fkCensorEnabled === true;
+         if (location.pathname.startsWith('/album')) {
+-            const albumId = params.get('albumId');
++            const albumId = pageParam('albumId');
+             const spoofed = enabled && !!albumMeta(albumId);
+             const header = document.querySelector('[class*="CommonAlbumPage_header__"]');
+             const meta = header && header.querySelector('[class*="PageHeaderAlbumMeta_meta__"]');
+@@ -1634,7 +1643,7 @@
+             if (meta && !hasAddonBadge(header)) updateHeaderMeta(meta, spoofed, 'Альбом был подменён F_ckCensor');
+         }
+         if (location.pathname.startsWith('/artist')) {
+-            const artistId = params.get('artistId');
++            const artistId = pageParam('artistId');
+             const spoofed = enabled && (!!m.artists[artistId] || insertionsFor(artistId, 'tracks').length + insertionsFor(artistId, 'albums').length > 0);
+             document.querySelectorAll('[class*="ArtistPage_header__"] [class*="PageHeaderTitle_stickyTitle__"]')
+                 .forEach((t) => updateHeaderTitle(t, spoofed, 'Исполнитель был подменён F_ckCensor'));
+@@ -1781,9 +1790,10 @@
+         let scope = btn.closest('[class*="CommonTrack_root__"]') || btn.closest('[class*="CommonLayout_playerBar__"]') ||
+             btn.closest('[class*="FullscreenPlayer"]');
+         if (!scope) scope = btn.parentElement && btn.parentElement.parentElement && btn.parentElement.parentElement.parentElement;
+-        const link = scope && scope.querySelector('a[href*="trackId="]');
++        const link = scope && scope.querySelector('a[href*="trackId="], a[href*="/track/"]');
+         if (link) {
+-            try { return new URL(link.getAttribute('href'), location.href).searchParams.get('trackId'); } catch (_) {}
++            const id = routeParam(link.getAttribute('href'), 'trackId');
++            if (id) return id;
+         }
+         // Плеер «Моей волны» ссылок на трек не показывает — берём id из React
+         return trackIdFromFiber(btn);
+@@ -2162,8 +2172,7 @@
+                 if (!saved) reportCensor(trackId, true, reportInfo());
+                 if (rec.title) {
+                     document.querySelectorAll('a[data-test-id="TRACK_TITLE"]').forEach((a) => {
+-                        let id = null;
+-                        try { id = new URL(a.getAttribute('href'), location.href).searchParams.get('trackId'); } catch (_) {}
++                        const id = routeParam(a.getAttribute('href'), 'trackId');
+                         const span = a.querySelector('span');
+                         if (id === trackId && span) span.textContent = rec.title;
+                     });
+@@ -2252,13 +2261,14 @@
+         const btn = holder && document.getElementById(holder.getAttribute('aria-labelledby'));
+         if (!btn) return null;
+         const scope = btn.closest('[class*="AlbumCard"]') || btn.parentElement;
+-        const link = scope && scope.querySelector('a[href*="albumId="]');
++        const link = scope && scope.querySelector('a[href*="albumId="], a[href*="/album/"]');
+         if (link) {
+-            try { return new URL(link.getAttribute('href'), location.href).searchParams.get('albumId'); } catch (_) {}
++            const id = routeParam(link.getAttribute('href'), 'albumId');
++            if (id) return id;
+         }
+         const fromFiber = albumIdFromFiber(btn);
+         if (fromFiber) return fromFiber;
+-        if (location.pathname.startsWith('/album')) return new URLSearchParams(location.search).get('albumId');
++        if (location.pathname.startsWith('/album')) return pageParam('albumId');
+         return null;
+     }
+ 
+@@ -2641,9 +2651,9 @@
+     // Кнопка «Собрать без цензуры» (звёздочка, как у заменённых треков) в ряду кнопок шапки
+     // «Мне нравится» и альбома: копия соседней кнопки «…», чтобы выглядела как родная
+     function uncensoredContext() {
+-        const q = new URLSearchParams(location.search);
+-        if (location.pathname === '/album' && isNum(q.get('albumId') || '')) return { albumId: q.get('albumId') };
+-        if (location.pathname.startsWith('/playlists') && (q.get('playlistUuid') || '').startsWith('lk.')) return { likes: true };
++        const albumId = pageParam('albumId') || '';
++        if (location.pathname.startsWith('/album') && isNum(albumId) && !pageParam('trackId')) return { albumId };
++        if (location.pathname.startsWith('/playlists') && (pageParam('playlistUuid') || '').startsWith('lk.')) return { likes: true };
+         return null;
+     }
+     function asteriskIcon(cls) {
+@@ -2692,7 +2702,7 @@
+         document.querySelectorAll('[data-test-id="PLAYLIST_CONTEXT_MENU"]').forEach((menu) => {
+             if (menu.querySelector('[data-fkc-menuitem]')) return;
+             // только у своего «Мне нравится»
+-            if (!location.pathname.startsWith('/playlists') || !(new URLSearchParams(location.search).get('playlistUuid') || '').startsWith('lk.')) return;
++            if (!location.pathname.startsWith('/playlists') || !(pageParam('playlistUuid') || '').startsWith('lk.')) return;
+             const items = [...menu.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')];
+             if (!items.length) return;
+             const item = makeMenuItem(items, 'Собрать без цензуры', () => openUncensoredDialog({ likes: true }));
+@@ -2720,7 +2730,7 @@
+     // После изменения открытая страница альбома показывает старые данные: уходим на поиск
+     // и возвращаемся — клиент заново запрашивает альбом, и подмена применяется
+     function reopenAlbumPage(albumId) {
+-        if (!location.pathname.startsWith('/album') || new URLSearchParams(location.search).get('albumId') !== String(albumId)) return;
++        if (!location.pathname.startsWith('/album') || pageParam('albumId') !== String(albumId)) return;
+         const away = document.querySelector('a[href^="/search"]');
+         if (!away) return;
+         away.click();

@@ -47,3 +47,11 @@ test('page-shim отвергает невалидные сообщения «о�
   await page.waitForTimeout(100);
   expect(await page.evaluate(() => window.__fkcWebStatus?.extVersion)).toBe(version);
 });
+
+test('диагностика __fkcWebDiag видит запросы к API без query', async ({ context, mockUrl }) => {
+  const page = await context.newPage();
+  await page.goto(mockUrl);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __fkcWebDiag: () => string[] }).__fkcWebDiag()))
+    .toEqual(expect.arrayContaining([expect.stringMatching(/fetch +GET +api\.music\.yandex\.ru\/account\/about$/)]));
+});

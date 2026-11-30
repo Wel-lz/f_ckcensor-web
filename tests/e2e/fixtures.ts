@@ -27,7 +27,8 @@ const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 't
 function startMockServer(): Promise<Server> {
   const server = createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0] ?? '/';
-    const name = path === '/' ? 'index.html' : path.slice(1);
+    // адреса релизов (/track/…, /album/…) отдают «не найдено», как веб для удалённых релизов
+    const name = path === '/' ? 'index.html' : /^\/(track|album)\//.test(path) ? 'notfound.html' : path.slice(1);
     const m = /^[a-z0-9-]+\.(html|js)$/.exec(name);
     if (!m) {
       res.writeHead(404).end();
@@ -53,16 +54,33 @@ export const TRACK_NOT_IN_BASE = '2002';
 /** «mp3» замены: содержимое не важно, проверяем, что байты дошли до страницы целиком. */
 export const FAKE_MP3 = Buffer.from(Array.from({ length: 4096 }, (_, i) => i % 251));
 
+/** Удалённый трек из базы: есть только в метаданных (как 36045842 «Отсиди» в настоящей базе). */
+export const DELETED_TRACK = '3003';
+export const DELETED_ARTIST = { id: '4622996', name: 'Овсянкин' };
+/** Картинка 1×1 PNG — «обложка» с GitHub. */
+export const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
 export interface SeedOptions {
   enabled?: boolean;
   reachable?: boolean;
+  /** Дополнительные поля метаданных базы (слияние по разделам). */
+  meta?: Partial<Record<'tracks' | 'albums' | 'artists' | 'insertions' | 'trackAlbums', Record<string, unknown>>>;
 }
 
 /** Кладёт базу и состояние в chrome.storage.local расширения (в тестовой сборке SW GitHub не трогает). */
 export async function seed(sw: Worker, opts: SeedOptions = {}): Promise<void> {
   const list = {
     replacements: { [TRACK_IN_BASE]: { url: RAW + TRACK_IN_BASE } },
-    meta: { tracks: {}, albums: {}, artists: {}, insertions: {}, trackAlbums: {} },
+    meta: {
+      tracks: { [DELETED_TRACK]: { title: 'Отсиди', artists: [DELETED_ARTIST] }, ...opts.meta?.tracks },
+      albums: { ...opts.meta?.albums },
+      artists: { ...opts.meta?.artists },
+      insertions: { ...opts.meta?.insertions },
+      trackAlbums: { ...opts.meta?.trackAlbums },
+    },
     hash: 'test',
     sha: null,
     count: 1,

@@ -1,0 +1,55 @@
+# Зачем: в карточке трека (TrackModal, адрес /album/<id>/track/<id>) у меню «⋯» нет data-test-id, его
+# открывает кнопка TRACK_HEADER_CONTEXT_MENU_BUTTON. Пункт «Подменить трек» туда не добавлялся (smoke 4.10).
+# Ссылки рядом с кнопкой ведут на похожие треки, поэтому id берём из пропа track компонента карточки
+# (React fiber над кнопкой): карточка открывается и окном поверх другой страницы (/search?…), где в
+# адресе трека нет. Запасной вариант — адрес страницы (pageParam). Разметка и fiber сняты владельцем
+# 2026-11-30. Кандидат в PR апстриму, если у десктопа та же карточка.
+--- a/renderer.js
++++ b/renderer.js
+@@ -1808,6 +1808,8 @@
+         const holder = menu.closest('[aria-labelledby]');
+         const btn = holder && document.getElementById(holder.getAttribute('aria-labelledby'));
+         if (!btn) return null;
++        // карточка трека: трек — из пропа track карточки, иначе из адреса (ссылки рядом — на похожие треки)
++        if (btn.getAttribute('data-test-id') === TRACK_HEADER_MENU_BUTTON) return trackIdFromTrackProp(btn) || pageParam('trackId');
+         let scope = btn.closest('[class*="CommonTrack_root__"]') || btn.closest('[class*="CommonLayout_playerBar__"]') ||
+             btn.closest('[class*="FullscreenPlayer"]');
+         if (!scope) scope = btn.parentElement && btn.parentElement.parentElement && btn.parentElement.parentElement.parentElement;
+@@ -1820,6 +1822,17 @@
+         return trackIdFromFiber(btn);
+     }
+ 
++    // id трека из пропа track ближайшего компонента выше (карточка трека: { track: { id, title, … } })
++    function trackIdFromTrackProp(el) {
++        const key = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$'));
++        let f = key ? el[key] : null;
++        for (let i = 0; f && i < 40; i++, f = f.return) {
++            const t = f.memoizedProps && f.memoizedProps.track;
++            if (t && typeof t === 'object' && t.id != null && isNum(String(t.id))) return String(t.id);
++        }
++        return null;
++    }
++
+     // id трека из аналитического контекста React (props objectType: 'track', objectId),
+     // которым клиент оборачивает плееры. Имена свойств не минифицируются.
+     function trackIdFromFiber(el) {
+@@ -1832,8 +1845,18 @@
+         return null;
+     }
+ 
++    // Меню «⋯» карточки трека: без data-test-id, открывается этой кнопкой
++    const TRACK_HEADER_MENU_BUTTON = 'TRACK_HEADER_CONTEXT_MENU_BUTTON';
++    function isTrackHeaderMenu(menu) {
++        const holder = menu.closest('[aria-labelledby]');
++        const btn = holder && document.getElementById(holder.getAttribute('aria-labelledby'));
++        return !!btn && btn.getAttribute('data-test-id') === TRACK_HEADER_MENU_BUTTON;
++    }
++
+     function injectTrackMenus() {
+-        document.querySelectorAll('[data-test-id="TRACK_CONTEXT_MENU"], [data-test-id="VIBE_CONTEXT_MENU"]').forEach((menu) => {
++        const menus = [...document.querySelectorAll('[data-test-id="TRACK_CONTEXT_MENU"], [data-test-id="VIBE_CONTEXT_MENU"]')];
++        for (const m of document.querySelectorAll('[role="menu"]')) if (!menus.includes(m) && isTrackHeaderMenu(m)) menus.push(m);
++        menus.forEach((menu) => {
+             if (menu.querySelector('[data-fkc-menuitem]')) return;
+             const items = [...menu.querySelectorAll('[role="menuitem"]')];
+             // У аддона FckCensor (PulseSync) такой пункт уже есть — второй не нужен

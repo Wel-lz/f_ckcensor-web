@@ -5,9 +5,15 @@
 // • window.__fkcResolveMedia(url) → blob: (патч 003, ADR-006): CSP страницы не пускает GitHub в media-src.
 // • Обёртка window.fetch для https://raw.githubusercontent.com/ (тексты, обложки): запрос идёт через мост.
 //   Ставится раньше renderer, поэтому его собственная обёртка fetch вызывает нашу как «оригинальную».
+// • window.__fkcStarted — промис «мост прислал состояние» (или вышло START_GATE_MS): по нему page-gate
+//   придерживает ранние запросы страницы к API (ADR-014, холодная загрузка).
 // • Раз в TAKE_INTERVAL_MS забирает события у renderer (__fkcTake) и передаёт мосту (takeFromRenderers).
 
-import { MEDIA_CACHE_MAX, TAKE_INTERVAL_MS } from '../shared/config';
+import { BLOCKED_HOST_SUFFIXES, MEDIA_CACHE_MAX, START_GATE_MS, TAKE_INTERVAL_MS } from '../shared/config';
+import type { Meta } from '../sw/list';
+import { installCovers } from './covers';
+import { installDiag } from './diag';
+import { installNotFoundBanner } from './notfound';
 import {
   CHANNEL,
   PROTOCOL_VERSION,
@@ -37,6 +43,7 @@ interface UpstreamWindow {
   __fkcBadgesRefresh?: () => void;
   __fkcTake?: () => unknown;
   __fkcResolveMedia?: (url: string) => Promise<string>;
+  __fkcStarted?: Promise<void>;
 }
 
 declare global {
@@ -54,6 +61,14 @@ function setStatus(p: Partial<WebStatus>): void {
   window.__fkcWebStatus = Object.freeze({ ...status });
 }
 setStatus({});
+
+// Старт (ADR-014): первое сообщение «state» приходит после базы (мост шлёт их по порядку). Не дождались —
+// не держим страницу дольше START_GATE_MS: расширение могло быть выключено или перезагружено.
+let markStarted: () => void = () => undefined;
+window.__fkcStarted = new Promise<void>((ok) => {
+  markStarted = ok;
+  window.setTimeout(ok, START_GATE_MS);
+});
 
 type Distribute<T> = T extends unknown ? Omit<T, 'channel' | 'v' | 'from'> : never;
 function post(msg: Distribute<PageMessage>): void {
@@ -106,12 +121,15 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       window.__fkCensorMeta = msg.data.meta;
       setStatus({ bridge: true, tracks: Object.keys(msg.data.replacements).length });
       refreshBadges();
+      refreshNotFound();
       break;
     case 'state':
       window.__fkCensorEnabled = msg.enabled;
       window.__fkCensorActive = msg.active;
       setStatus({ bridge: true, enabled: msg.enabled, active: msg.active });
+      markStarted();
       refreshBadges();
+      refreshNotFound();
       break;
     case 'fetch-result': {
       const p = pending.get(msg.id);
@@ -170,12 +188,40 @@ async function resolveMedia(url: string): Promise<string> {
 
 Object.defineProperty(window, '__fkcResolveMedia', { value: resolveMedia, writable: false, configurable: false });
 
+// ---------- диагностика: самый внутренний слой fetch/XHR/Response ----------
+
+installDiag();
+
+// ---------- обложки с GitHub (ADR-015) и подсказка «не найдено» (ADR-016) ----------
+
+installCovers((url) => bridgeFetch(url, 'data'));
+
+// Сообщения моста приходят асинхронно, уже после выполнения этого скрипта, поэтому
+// обращение к refreshNotFound из обработчика выше безопасно.
+const refreshNotFound = installNotFoundBanner(() => ({
+  meta: window.__fkCensorMeta as Meta | undefined,
+  enabled: window.__fkCensorEnabled === true,
+}));
+
 // ---------- fetch для GitHub-ресурсов ----------
+
+/** Очереди жалоб апстрима: ни один запрос туда не уходит (ADR-008). */
+function isBlockedUrl(url: string): boolean {
+  try {
+    const host = new URL(url, location.href).hostname;
+    return BLOCKED_HOST_SUFFIXES.some((s) => host.endsWith(s));
+  } catch {
+    return false;
+  }
+}
 
 const origFetch = window.fetch;
 window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   try {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (isBlockedUrl(url)) {
+      return Promise.reject(new TypeError('Failed to fetch: жалобы выключены (ADR-008)'));
+    }
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (method === 'GET' && isAllowedFetchUrl(url)) {
       return bridgeFetch(url, 'data').then(

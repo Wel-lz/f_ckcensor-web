@@ -24,9 +24,10 @@ export function buildManifest({ version, test = false }) {
     action: { default_title: 'FckCensor Web', default_popup: 'popup/popup.html' },
     content_scripts: [
       {
-        // page-shim обязан идти раньше renderer: он готовит канал до того, как renderer начнёт работу
+        // page-shim обязан идти раньше renderer: он готовит канал до того, как renderer начнёт работу;
+        // page-gate — после renderer: придерживает ранние запросы к API до прихода базы (ADR-014)
         matches,
-        js: ['page-shim.js', 'renderer.js'],
+        js: ['page-shim.js', 'renderer.js', 'page-gate.js'],
         run_at: 'document_start',
         world: 'MAIN',
         all_frames: false,

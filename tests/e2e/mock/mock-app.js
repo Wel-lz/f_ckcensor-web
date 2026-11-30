@@ -71,4 +71,23 @@
     credentials: 'include',
     headers: { 'x-yandex-music-client': 'FAKE-CLIENT/1.0', 'x-yandex-music-multi-auth-user-id': '42' },
   }).catch(function () {});
+
+  // Холодная загрузка (ADR-014): ?cold=<путь API> — приложение запрашивает API сразу при старте,
+  // не дожидаясь расширения, и читает ответ через clone(), как веб-клиент
+  var cold = new URLSearchParams(location.search).get('cold');
+  if (cold) {
+    window.__coldResult = fetch('https://api.music.yandex.ru/' + cold, {
+      credentials: 'include',
+      headers: { 'x-yandex-music-without-invocation-info': '1' },
+    })
+      .then(function (r) {
+        var copy = r.clone();
+        return copy.json().then(function (body) {
+          return { status: r.status, body: body, t: performance.now() };
+        });
+      })
+      .catch(function (e) {
+        return { status: 0, error: String(e), t: performance.now() };
+      });
+  }
 })();
