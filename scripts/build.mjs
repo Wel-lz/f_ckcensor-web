@@ -25,6 +25,7 @@ async function main() {
       background: join(ROOT, 'src/background.ts'),
       bridge: join(ROOT, 'src/content/bridge.ts'),
       'page-shim': join(ROOT, 'src/content/page-shim.ts'),
+      'page-gate': join(ROOT, 'src/content/page-gate.ts'),
       'popup/popup': join(ROOT, 'src/popup/popup.ts'),
     },
     outdir: OUT,

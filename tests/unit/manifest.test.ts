@@ -33,7 +33,7 @@ describe('manifest.json (ADR-013)', () => {
   it('page-shim идёт до renderer в MAIN, мост — в ISOLATED', () => {
     const [main, isolated] = prod.content_scripts;
     expect(main?.world).toBe('MAIN');
-    expect(main?.js).toEqual(['page-shim.js', 'renderer.js']);
+    expect(main?.js).toEqual(['page-shim.js', 'renderer.js', 'page-gate.js']);
     expect(main?.run_at).toBe('document_start');
     expect(isolated && 'world' in isolated).toBe(false);
     expect(isolated?.js).toEqual(['bridge.js']);

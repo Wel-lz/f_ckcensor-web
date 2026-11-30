@@ -5,9 +5,11 @@
 // • window.__fkcResolveMedia(url) → blob: (патч 003, ADR-006): CSP страницы не пускает GitHub в media-src.
 // • Обёртка window.fetch для https://raw.githubusercontent.com/ (тексты, обложки): запрос идёт через мост.
 //   Ставится раньше renderer, поэтому его собственная обёртка fetch вызывает нашу как «оригинальную».
+// • window.__fkcStarted — промис «мост прислал состояние» (или вышло START_GATE_MS): по нему page-gate
+//   придерживает ранние запросы страницы к API (ADR-014, холодная загрузка).
 // • Раз в TAKE_INTERVAL_MS забирает события у renderer (__fkcTake) и передаёт мосту (takeFromRenderers).
 
-import { MEDIA_CACHE_MAX, TAKE_INTERVAL_MS } from '../shared/config';
+import { MEDIA_CACHE_MAX, START_GATE_MS, TAKE_INTERVAL_MS } from '../shared/config';
 import type { Meta } from '../sw/list';
 import { installCovers } from './covers';
 import { installDiag } from './diag';
@@ -41,6 +43,7 @@ interface UpstreamWindow {
   __fkcBadgesRefresh?: () => void;
   __fkcTake?: () => unknown;
   __fkcResolveMedia?: (url: string) => Promise<string>;
+  __fkcStarted?: Promise<void>;
 }
 
 declare global {
@@ -58,6 +61,14 @@ function setStatus(p: Partial<WebStatus>): void {
   window.__fkcWebStatus = Object.freeze({ ...status });
 }
 setStatus({});
+
+// Старт (ADR-014): первое сообщение «state» приходит после базы (мост шлёт их по порядку). Не дождались —
+// не держим страницу дольше START_GATE_MS: расширение могло быть выключено или перезагружено.
+let markStarted: () => void = () => undefined;
+window.__fkcStarted = new Promise<void>((ok) => {
+  markStarted = ok;
+  window.setTimeout(ok, START_GATE_MS);
+});
 
 type Distribute<T> = T extends unknown ? Omit<T, 'channel' | 'v' | 'from'> : never;
 function post(msg: Distribute<PageMessage>): void {
@@ -116,6 +127,7 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       window.__fkCensorEnabled = msg.enabled;
       window.__fkCensorActive = msg.active;
       setStatus({ bridge: true, enabled: msg.enabled, active: msg.active });
+      markStarted();
       refreshBadges();
       refreshNotFound();
       break;

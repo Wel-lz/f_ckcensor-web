@@ -38,3 +38,9 @@ export const TAKE_INTERVAL_MS = 2000;
 
 /** permissions манифеста (ADR-013). */
 export const PERMISSIONS = ['storage', 'alarms'] as const;
+
+/**
+ * Холодная загрузка (ADR-014): сколько самое большее придерживать запросы страницы к API, пока мост не
+ * прислал базу и состояние (мс). Обычно база приходит раньше первых запросов, и задержки нет совсем.
+ */
+export const START_GATE_MS = 1500;

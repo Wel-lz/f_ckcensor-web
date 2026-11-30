@@ -1,0 +1,340 @@
+// Генерирует patches/*.patch (см. patches/README.md). Запуск: node scripts/make-patches.mjs
+// Каждая правка — «было → стало» относительно извлечённого renderer; вхождение «было» должно быть ровно одно.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createTwoFilesPatch } from 'diff';
+import * as ex from './extract-upstream.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+let text = ex.extractRenderer(readFileSync(ex.INJECT_PATH, 'utf8'));
+
+function replaceOnce(src, from, to) {
+  const n = src.split(from).length - 1;
+  if (n !== 1) throw new Error(`ожидалось 1 вхождение, найдено ${n}: ${from.slice(0, 80)}`);
+  return src.replace(from, () => to);
+}
+
+function makePatch(file, why, edits) {
+  const before = text;
+  for (const [from, to] of edits) text = replaceOnce(text, from, to);
+  const diff = createTwoFilesPatch('a/renderer.js', 'b/renderer.js', before, text, '', '', { context: 3 });
+  const header = why.map((l) => '# ' + l).join('\n') + '\n';
+  // убираем строку "===" и Index, оставляем ---/+++/@@
+  const body = diff
+    .split('\n')
+    .filter((l) => !/^={3,}$/.test(l) && !l.startsWith('Index:'))
+    .join('\n');
+  writeFileSync(join(root, 'patches', file), header + body);
+  console.log('ok', file);
+}
+
+makePatch(
+  '001-web-api-prefix.patch',
+  [
+    'Зачем: веб-клиент music.yandex.ru ходит в https://api.music.yandex.ru/, а не в api.music.yandex.net',
+    '(десктоп). Без этого не срабатывает ни один перехват API: метаданные, удалённые треки, тексты, лайки.',
+    'См. docs/RECON.md §3a, docs/DECISIONS.md ADR-007. Кандидат в PR апстриму (выбор хоста по клиенту).',
+  ],
+  [
+    [
+      "    const API_PREFIX = 'https://api.music.yandex.net/';",
+      "    const API_PREFIX = 'https://api.music.yandex.ru/';",
+    ],
+  ],
+);
+
+makePatch(
+  '002-web-api-auth.patch',
+  [
+    'Зачем: веб-клиент авторизуется cookie, заголовка authorization нет. Заголовки клиента запоминаем',
+    'по x-yandex-music-client (+ multi-auth-user-id), а свои запросы к API шлём с credentials:include,',
+    'иначе они уйдут без cookie. Запросы идут только на API_PREFIX (ADR-008). ADR-007.',
+  ],
+  [
+    [
+      "    const API_HEADERS = ['authorization', 'x-yandex-music-client', 'x-yandex-music-device', 'accept-language'];",
+      "    const API_HEADERS = ['authorization', 'x-yandex-music-client', 'x-yandex-music-device', 'x-yandex-music-multi-auth-user-id', 'accept-language'];",
+    ],
+    [
+      "                    if (h.has('authorization')) {",
+      "                    if (h.has('authorization') || h.has('x-yandex-music-client')) {",
+    ],
+    [
+      '        return fetch(API_PREFIX + path, Object.assign({}, init, { headers }));',
+      "        return fetch(API_PREFIX + path, Object.assign({ credentials: 'include' }, init, { headers }));",
+    ],
+  ],
+);
+
+makePatch(
+  '003-web-media-resolver.patch',
+  [
+    'Зачем: CSP music.yandex.ru (media-src) не пускает raw.githubusercontent.com, но разрешает blob:.',
+    'Адрес замены превращается в blob: через расширение — window.__fkcResolveMedia из page-shim',
+    '(расширение скачивает файл и отдаёт байты странице). Не скачалось — играет оригинал Яндекса,',
+    'а не тишина. Свои файлы пользователя уже blob: и проходят без изменений. ADR-006.',
+    'Кандидат в PR апстриму: точка расширения «резолвер адреса звука» (на десктопе — адрес как есть).',
+  ],
+  [
+    [
+      '    function makeDownloadInfo(base, trackId, url, quality) {',
+      [
+        '    // Веб-порт: адрес замены → адрес, который страница может играть (blob: из расширения)',
+        '    async function resolveAudio(trackId, url) {',
+        '        const r = window.__fkcResolveMedia;',
+        "        if (typeof r !== 'function') return url;",
+        '        try { return await r(url); }',
+        "        catch (e) { console.error('[F_ckCensor] замена не скачалась:', trackId, e && e.message); return null; }",
+        '    }',
+        '',
+        '    function makeDownloadInfo(base, trackId, url, quality) {',
+      ].join('\n'),
+    ],
+    [
+      [
+        '        proto.getFileInfo = async function(params, ...rest) {',
+        '            const trackId = params && params.trackId;',
+        '            const url = getReplacementUrl(trackId);',
+        '            if (!url) return origSingle.call(this, params, ...rest);',
+        '',
+        '            // Сначала настоящий ответ: из него берём остальные поля. Если трек недоступен',
+        '            // или запрос упал — собираем ответ сами. Свой трек сервер не знает — его не спрашиваем.',
+        '            let res = null;',
+        '            if (!isCustomId(trackId)) {',
+        '                try { res = await origSingle.call(this, params, ...rest); } catch(_) {}',
+        '            }',
+      ].join('\n'),
+      [
+        '        proto.getFileInfo = async function(params, ...rest) {',
+        '            const trackId = params && params.trackId;',
+        '            const remote = getReplacementUrl(trackId);',
+        '            if (!remote) return origSingle.call(this, params, ...rest);',
+        '',
+        '            // Сначала настоящий ответ: из него берём остальные поля. Если трек недоступен',
+        '            // или запрос упал — собираем ответ сами. Свой трек сервер не знает — его не спрашиваем.',
+        '            let res = null;',
+        '            if (!isCustomId(trackId)) {',
+        '                try { res = await origSingle.call(this, params, ...rest); } catch(_) {}',
+        '            }',
+        '            const url = await resolveAudio(trackId, remote);',
+        '            if (!url) {',
+        '                if (res) return res;',
+        '                return origSingle.call(this, params, ...rest);',
+        '            }',
+      ].join('\n'),
+    ],
+    [
+      [
+        '                for (const id of hits) {',
+        '                    const url = getReplacementUrl(id);',
+        '                    const i = list.findIndex((d) => d && String(d.trackId) === id);',
+      ].join('\n'),
+      [
+        '                const resolved = await Promise.all(hits.map((id) => resolveAudio(id, getReplacementUrl(id))));',
+        '                for (const [n, id] of hits.entries()) {',
+        '                    const url = resolved[n];',
+        '                    if (!url) continue;',
+        '                    const i = list.findIndex((d) => d && String(d.trackId) === id);',
+      ].join('\n'),
+    ],
+  ],
+);
+
+makePatch(
+  '004-web-routes.patch',
+  [
+    'Зачем: десктопный клиент адресует страницы параметрами (/album?albumId=…&trackId=…, /playlists?playlistUuid=…),',
+    'а веб — путём (/album/5265133/track/40498600, /artist/<id>, /playlists/<uuid>). Без этого в вебе не находятся',
+    'id трека/альбома/исполнителя: нет значков подменённых треков (BACKLOG B-002), «сейчас играет», пунктов меню',
+    'и обновления страницы альбома. routeParam понимает оба формата. Кандидат в PR апстриму (без вреда десктопу).',
+  ],
+  [
+    [
+      '    window.__fkCensorInjected = true;\n',
+      [
+        '    window.__fkCensorInjected = true;',
+        '',
+        '    // Веб-порт: id из адреса страницы в обоих форматах — ?trackId=123 (десктоп) и /track/123 (веб)',
+        "    const ROUTE_SEGMENT = { trackId: 'track', albumId: 'album', artistId: 'artist', playlistUuid: 'playlists' };",
+        '    function routeParam(href, name) {',
+        '        try {',
+        '            const u = new URL(href, location.href);',
+        '            const q = u.searchParams.get(name);',
+        '            if (q) return q;',
+        "            const parts = u.pathname.split('/').filter(Boolean);",
+        '            const i = parts.lastIndexOf(ROUTE_SEGMENT[name]);',
+        '            return i >= 0 && parts[i + 1] ? decodeURIComponent(parts[i + 1]) : null;',
+        '        } catch (_) { return null; }',
+        '    }',
+        '    const pageParam = (name) => routeParam(location.href, name);',
+        '',
+      ].join('\n'),
+    ],
+    [
+      [
+        '                try {',
+        "                    const q = new URL(link.getAttribute('href'), location.href).searchParams;",
+        "                    trackId = q.get('trackId') || '';",
+        "                    albumId = q.get('albumId') || '';",
+        '                } catch (_) {}',
+      ].join('\n'),
+      [
+        "                trackId = routeParam(link.getAttribute('href'), 'trackId') || '';",
+        "                albumId = routeParam(link.getAttribute('href'), 'albumId') || '';",
+      ].join('\n'),
+    ],
+    [
+      [
+        '        const a = title.querySelector(\'a[data-test-id="TRACK_TITLE"], a[href*="trackId="]\');',
+        '        if (!a) return null;',
+        "        try { return new URL(a.getAttribute('href'), location.href).searchParams.get('trackId'); }",
+        '        catch (_) { return null; }',
+      ].join('\n'),
+      [
+        '        const a = title.querySelector(\'a[data-test-id="TRACK_TITLE"], a[href*="trackId="], a[href*="/track/"]\');',
+        '        if (!a) return null;',
+        "        return routeParam(a.getAttribute('href'), 'trackId');",
+      ].join('\n'),
+    ],
+    [
+      ['        const params = new URLSearchParams(location.search);', '        const m = getMeta();'].join('\n'),
+      '        const m = getMeta();',
+    ],
+    ["            const albumId = params.get('albumId');", "            const albumId = pageParam('albumId');"],
+    ["            const artistId = params.get('artistId');", "            const artistId = pageParam('artistId');"],
+    [
+      [
+        '        const link = scope && scope.querySelector(\'a[href*="trackId="]\');',
+        '        if (link) {',
+        "            try { return new URL(link.getAttribute('href'), location.href).searchParams.get('trackId'); } catch (_) {}",
+        '        }',
+      ].join('\n'),
+      [
+        '        const link = scope && scope.querySelector(\'a[href*="trackId="], a[href*="/track/"]\');',
+        '        if (link) {',
+        "            const id = routeParam(link.getAttribute('href'), 'trackId');",
+        '            if (id) return id;',
+        '        }',
+      ].join('\n'),
+    ],
+    [
+      [
+        '                        let id = null;',
+        "                        try { id = new URL(a.getAttribute('href'), location.href).searchParams.get('trackId'); } catch (_) {}",
+      ].join('\n'),
+      "                        const id = routeParam(a.getAttribute('href'), 'trackId');",
+    ],
+    [
+      [
+        '        const link = scope && scope.querySelector(\'a[href*="albumId="]\');',
+        '        if (link) {',
+        "            try { return new URL(link.getAttribute('href'), location.href).searchParams.get('albumId'); } catch (_) {}",
+        '        }',
+      ].join('\n'),
+      [
+        '        const link = scope && scope.querySelector(\'a[href*="albumId="], a[href*="/album/"]\');',
+        '        if (link) {',
+        "            const id = routeParam(link.getAttribute('href'), 'albumId');",
+        '            if (id) return id;',
+        '        }',
+      ].join('\n'),
+    ],
+    [
+      "        if (location.pathname.startsWith('/album')) return new URLSearchParams(location.search).get('albumId');",
+      "        if (location.pathname.startsWith('/album')) return pageParam('albumId');",
+    ],
+    [
+      [
+        '        const q = new URLSearchParams(location.search);',
+        "        if (location.pathname === '/album' && isNum(q.get('albumId') || '')) return { albumId: q.get('albumId') };",
+        "        if (location.pathname.startsWith('/playlists') && (q.get('playlistUuid') || '').startsWith('lk.')) return { likes: true };",
+      ].join('\n'),
+      [
+        "        const albumId = pageParam('albumId') || '';",
+        "        if (location.pathname.startsWith('/album') && isNum(albumId) && !pageParam('trackId')) return { albumId };",
+        "        if (location.pathname.startsWith('/playlists') && (pageParam('playlistUuid') || '').startsWith('lk.')) return { likes: true };",
+      ].join('\n'),
+    ],
+    [
+      "            if (!location.pathname.startsWith('/playlists') || !(new URLSearchParams(location.search).get('playlistUuid') || '').startsWith('lk.')) return;",
+      "            if (!location.pathname.startsWith('/playlists') || !(pageParam('playlistUuid') || '').startsWith('lk.')) return;",
+    ],
+    [
+      "        if (!location.pathname.startsWith('/album') || new URLSearchParams(location.search).get('albumId') !== String(albumId)) return;",
+      "        if (!location.pathname.startsWith('/album') || pageParam('albumId') !== String(albumId)) return;",
+    ],
+  ],
+);
+
+makePatch(
+  '005-fake-response-clone.patch',
+  [
+    'Зачем: веб-клиент читает ответы API через response.clone() (каждый ответ — дважды). Свой ответ',
+    'fakeJsonResponse получает адрес через defineProperty на экземпляре, а clone() его теряет (url === ""),',
+    'и подмена такой копии не применяется. Пример: блок альбомов исполнителя без своих альбомов',
+    '(сервер отвечает 404 → пустой блок → альбомы из базы не вставляются). Адрес переживает clone().',
+    'Кандидат в PR апстриму (десктопу не вредит).',
+  ],
+  [
+    [
+      [
+        '    function fakeJsonResponse(url, body, status) {',
+        "        const r = new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });",
+        "        Object.defineProperty(r, 'url', { value: url });",
+        '        return r;',
+        '    }',
+      ].join('\n'),
+      [
+        '    // адрес должен пережить clone(): веб-клиент читает ответы через копию',
+        '    function withUrl(r, url) {',
+        "        Object.defineProperty(r, 'url', { value: url });",
+        '        const clone = r.clone;',
+        "        Object.defineProperty(r, 'clone', { value: function() { return withUrl(clone.call(this), url); } });",
+        '        return r;',
+        '    }',
+        '    function fakeJsonResponse(url, body, status) {',
+        "        const r = new Response(JSON.stringify(body), { status: status || 200, headers: { 'Content-Type': 'application/json' } });",
+        '        return withUrl(r, url);',
+        '    }',
+      ].join('\n'),
+    ],
+  ],
+);
+
+makePatch(
+  '006-web-lyrics-blob.patch',
+  [
+    'Зачем: текст песни апстрим отдаёт клиенту ссылкой data:text/plain (downloadUrl), а клиент скачивает',
+    'её запросом. В CSP music.yandex.ru в connect-src нет data:, зато есть blob: (RECON §2, H4) — отдаём',
+    'тот же текст адресом blob:. Адреса переиспользуются для одинакового текста; старые освобождаются',
+    '(не больше LYRICS_BLOBS_MAX). Кандидат в PR апстриму (на десктопе blob: тоже работает).',
+  ],
+  [
+    [
+      '    async function lyricsResponse(url, id, raw) {',
+      [
+        '    // текст → адрес blob: (connect-src веба пускает blob:, но не data:)',
+        '    const LYRICS_BLOBS_MAX = 32;',
+        '    const lyricsBlobs = new Map();',
+        '    function lyricsDownloadUrl(body) {',
+        '        let u = lyricsBlobs.get(body);',
+        '        if (u) { lyricsBlobs.delete(body); lyricsBlobs.set(body, u); return u; }',
+        "        u = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));",
+        '        lyricsBlobs.set(body, u);',
+        '        if (lyricsBlobs.size > LYRICS_BLOBS_MAX) {',
+        '            const [oldBody, oldUrl] = lyricsBlobs.entries().next().value;',
+        '            lyricsBlobs.delete(oldBody);',
+        '            URL.revokeObjectURL(oldUrl);',
+        '        }',
+        '        return u;',
+        '    }',
+        '    async function lyricsResponse(url, id, raw) {',
+      ].join('\n'),
+    ],
+    [
+      "            downloadUrl: 'data:text/plain;charset=utf-8,' + encodeURIComponent(body),",
+      '            downloadUrl: lyricsDownloadUrl(body),',
+    ],
+  ],
+);

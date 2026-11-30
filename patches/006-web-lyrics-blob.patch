@@ -1,0 +1,37 @@
+# Зачем: текст песни апстрим отдаёт клиенту ссылкой data:text/plain (downloadUrl), а клиент скачивает
+# её запросом. В CSP music.yandex.ru в connect-src нет data:, зато есть blob: (RECON §2, H4) — отдаём
+# тот же текст адресом blob:. Адреса переиспользуются для одинакового текста; старые освобождаются
+# (не больше LYRICS_BLOBS_MAX). Кандидат в PR апстриму (на десктопе blob: тоже работает).
+--- a/renderer.js
++++ b/renderer.js
+@@ -450,6 +450,21 @@
+         }
+         return out.join(String.fromCharCode(10)).trim();
+     }
++    // текст → адрес blob: (connect-src веба пускает blob:, но не data:)
++    const LYRICS_BLOBS_MAX = 32;
++    const lyricsBlobs = new Map();
++    function lyricsDownloadUrl(body) {
++        let u = lyricsBlobs.get(body);
++        if (u) { lyricsBlobs.delete(body); lyricsBlobs.set(body, u); return u; }
++        u = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));
++        lyricsBlobs.set(body, u);
++        if (lyricsBlobs.size > LYRICS_BLOBS_MAX) {
++            const [oldBody, oldUrl] = lyricsBlobs.entries().next().value;
++            lyricsBlobs.delete(oldBody);
++            URL.revokeObjectURL(oldUrl);
++        }
++        return u;
++    }
+     async function lyricsResponse(url, id, raw) {
+         const lyr = lyricsOf(id);
+         let format = 'TEXT';
+@@ -457,7 +472,7 @@
+         const text = await lyricsText(lyr.url);
+         const body = format === 'LRC' ? text : (lyr.sync ? lrcToText(text) : text);
+         const res = {
+-            downloadUrl: 'data:text/plain;charset=utf-8,' + encodeURIComponent(body),
++            downloadUrl: lyricsDownloadUrl(body),
+             // lyricId 0 — клиент не шлёт Яндексу просмотр текста, которого у Яндекса нет
+             lyricId: 0, externalLyricId: '', writers: [],
+             major: { id: 0, name: 'F_ckCensor', prettyName: 'F_ckCensor' },
