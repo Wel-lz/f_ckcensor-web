@@ -383,8 +383,10 @@ makePatch(
   [
     'Зачем: в карточке трека (TrackModal, адрес /album/<id>/track/<id>) у меню «⋯» нет data-test-id, его',
     'открывает кнопка TRACK_HEADER_CONTEXT_MENU_BUTTON. Пункт «Подменить трек» туда не добавлялся (smoke 4.10).',
-    'Ссылки рядом с кнопкой ведут на похожие треки, поэтому id берём из адреса страницы (pageParam).',
-    'Снято владельцем 2026-11-30. Кандидат в PR апстриму, если у десктопа та же карточка.',
+    'Ссылки рядом с кнопкой ведут на похожие треки, поэтому id берём из пропа track компонента карточки',
+    '(React fiber над кнопкой): карточка открывается и окном поверх другой страницы (/search?…), где в',
+    'адресе трека нет. Запасной вариант — адрес страницы (pageParam). Разметка и fiber сняты владельцем',
+    '2026-11-30. Кандидат в PR апстриму, если у десктопа та же карточка.',
   ],
   [
     [
@@ -400,9 +402,26 @@ makePatch(
         "        const holder = menu.closest('[aria-labelledby]');",
         "        const btn = holder && document.getElementById(holder.getAttribute('aria-labelledby'));",
         '        if (!btn) return null;',
-        '        // карточка трека: трек — тот, чья страница открыта (ссылки рядом — на похожие треки)',
-        "        if (btn.getAttribute('data-test-id') === TRACK_HEADER_MENU_BUTTON) return pageParam('trackId');",
+        '        // карточка трека: трек — из пропа track карточки, иначе из адреса (ссылки рядом — на похожие треки)',
+        "        if (btn.getAttribute('data-test-id') === TRACK_HEADER_MENU_BUTTON) return trackIdFromTrackProp(btn) || pageParam('trackId');",
         '',
+      ].join('\n'),
+    ],
+    [
+      ["    // id трека из аналитического контекста React (props objectType: 'track', objectId),"].join('\n'),
+      [
+        '    // id трека из пропа track ближайшего компонента выше (карточка трека: { track: { id, title, … } })',
+        '    function trackIdFromTrackProp(el) {',
+        "        const key = el && Object.keys(el).find((k) => k.startsWith('__reactFiber$'));",
+        '        let f = key ? el[key] : null;',
+        '        for (let i = 0; f && i < 40; i++, f = f.return) {',
+        '            const t = f.memoizedProps && f.memoizedProps.track;',
+        "            if (t && typeof t === 'object' && t.id != null && isNum(String(t.id))) return String(t.id);",
+        '        }',
+        '        return null;',
+        '    }',
+        '',
+        "    // id трека из аналитического контекста React (props objectType: 'track', objectId),",
       ].join('\n'),
     ],
     [
