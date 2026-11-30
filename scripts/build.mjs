@@ -1,6 +1,7 @@
 // Сборка распакованного расширения.
 //   node scripts/build.mjs         → dist/       (продакшен)
 //   node scripts/build.mjs --test  → dist-test/  (+ mock-стенд 127.0.0.1 в matches, __TEST__=true)
+//   node scripts/build.mjs --firefox → dist-firefox/ (продакшен для Firefox, ADR-020)
 
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -12,7 +13,9 @@ import { buildManifest } from './manifest.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const test = process.argv.includes('--test');
-const OUT = join(ROOT, test ? 'dist-test' : 'dist');
+const browser = process.argv.includes('--firefox') ? 'firefox' : 'chromium';
+if (test && browser === 'firefox') throw new Error('тестовая сборка — только для Chromium (mock-e2e)');
+const OUT = join(ROOT, test ? 'dist-test' : browser === 'firefox' ? 'dist-firefox' : 'dist');
 const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
 
 async function main() {
@@ -46,8 +49,10 @@ async function main() {
   for (const f of ['popup.html', 'popup.css']) copyFileSync(join(ROOT, 'src/popup', f), join(OUT, 'popup', f));
   for (const f of ['LICENSE', 'NOTICE']) copyFileSync(join(ROOT, f), join(OUT, f));
 
-  writeFileSync(join(OUT, 'manifest.json'), JSON.stringify(buildManifest({ version, test }), null, 2) + '\n');
-  console.log(`сборка ${test ? 'test' : 'prod'} v${version} → ${OUT} (renderer: upstream@${r.sha.slice(0, 7)})`);
+  writeFileSync(join(OUT, 'manifest.json'), JSON.stringify(buildManifest({ version, test, browser }), null, 2) + '\n');
+  console.log(
+    `сборка ${test ? 'test' : 'prod'} ${browser} v${version} → ${OUT} (renderer: upstream@${r.sha.slice(0, 7)})`,
+  );
 }
 
 main().catch((e) => {
