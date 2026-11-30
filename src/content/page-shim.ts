@@ -8,7 +8,10 @@
 // • Раз в TAKE_INTERVAL_MS забирает события у renderer (__fkcTake) и передаёт мосту (takeFromRenderers).
 
 import { MEDIA_CACHE_MAX, TAKE_INTERVAL_MS } from '../shared/config';
+import type { Meta } from '../sw/list';
+import { installCovers } from './covers';
 import { installDiag } from './diag';
+import { installNotFoundBanner } from './notfound';
 import {
   CHANNEL,
   PROTOCOL_VERSION,
@@ -107,12 +110,14 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
       window.__fkCensorMeta = msg.data.meta;
       setStatus({ bridge: true, tracks: Object.keys(msg.data.replacements).length });
       refreshBadges();
+      refreshNotFound();
       break;
     case 'state':
       window.__fkCensorEnabled = msg.enabled;
       window.__fkCensorActive = msg.active;
       setStatus({ bridge: true, enabled: msg.enabled, active: msg.active });
       refreshBadges();
+      refreshNotFound();
       break;
     case 'fetch-result': {
       const p = pending.get(msg.id);
@@ -174,6 +179,17 @@ Object.defineProperty(window, '__fkcResolveMedia', { value: resolveMedia, writab
 // ---------- диагностика: самый внутренний слой fetch/XHR/Response ----------
 
 installDiag();
+
+// ---------- обложки с GitHub (ADR-015) и подсказка «не найдено» (ADR-016) ----------
+
+installCovers((url) => bridgeFetch(url, 'data'));
+
+// Сообщения моста приходят асинхронно, уже после выполнения этого скрипта, поэтому
+// обращение к refreshNotFound из обработчика выше безопасно.
+const refreshNotFound = installNotFoundBanner(() => ({
+  meta: window.__fkCensorMeta as Meta | undefined,
+  enabled: window.__fkCensorEnabled === true,
+}));
 
 // ---------- fetch для GitHub-ресурсов ----------
 
