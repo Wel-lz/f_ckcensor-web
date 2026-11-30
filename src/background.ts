@@ -87,6 +87,8 @@ function reload(fresh: boolean): Promise<SwReloadResponse> {
         lastError: null,
         ...(r.changed ? { listUpdatedAt: now } : {}),
       });
+      // база пришла с того же raw.githubusercontent.com — повод сразу перепроверить и файлы замен
+      await ensureRecheck();
       return { type: 'reload', ok: true, error: null };
     } finally {
       loading = null;
@@ -126,6 +128,19 @@ async function recheck(): Promise<void> {
   await patchStatus({ reachable: true });
   await ext.alarms.clear(ALARM_RECHECK);
   log('хранилище замен снова доступно');
+}
+
+/**
+ * Если хранилище помечено недоступным — проверить сейчас и убедиться, что перепроверка запланирована.
+ * Будильник ставится только в момент перехода в «недоступно», а Chrome теряет будильники при ↻ и обновлении
+ * расширения (иногда и при перезапуске браузера): без этого флаг оставался навсегда (smoke 5.14).
+ */
+async function ensureRecheck(): Promise<void> {
+  if ((await get(KEYS.status, DEFAULT_STATUS)).reachable) return;
+  if (!(await ext.alarms.get(ALARM_RECHECK))) {
+    await ext.alarms.create(ALARM_RECHECK, { periodInMinutes: RECHECK_MINUTES });
+  }
+  await recheck();
 }
 
 // ---------- иконка: цвет по состоянию (ADR-017) ----------
@@ -270,6 +285,7 @@ async function boot(fresh: boolean): Promise<void> {
   if (__TEST__) return;
   // При запуске — в обход кэша CDN: иначе до 5 минут после публикации приходит прежний список.
   if (fresh || !(await get<StoredList | null>(KEYS.list, null))) await reload(true);
+  else await ensureRecheck(); // при успешной загрузке reload уже проверил
 }
 
 ext.runtime.onInstalled.addListener(() => void boot(true));
