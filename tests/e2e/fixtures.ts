@@ -11,12 +11,13 @@ const MOCK_DIR = join(ROOT, 'tests', 'e2e', 'mock');
 
 /**
  * CSP mock-страницы — те же ограничения, что у music.yandex.ru (RECON §2, H4): GitHub не разрешён
- * ни в connect-src, ни в media-src, ни в img-src; blob: и data: разрешены.
+ * ни в connect-src, ни в media-src, ни в img-src; blob: и data: разрешены. Хосты Яндекса (*.yandex.net — туда
+ * загружаются свои треки) в connect-src есть (снято владельцем 2026-11-30).
  */
 export const MOCK_CSP = [
   "default-src 'self'",
   "script-src 'self'",
-  "connect-src 'self' blob: https://api.music.yandex.ru",
+  "connect-src 'self' blob: https://api.music.yandex.ru https://*.yandex.net",
   "media-src 'self' blob: data:",
   "img-src 'self' blob: data:",
 ].join('; ');
