@@ -26,21 +26,22 @@ function trackRow(e: HistoryEvent, now: number): HTMLLIElement {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'track';
-  btn.title = 'Открыть трек на music.yandex.ru';
   btn.addEventListener('click', () => open(PAGE_ORIGIN + '/track/' + encodeURIComponent(e.trackId)));
+
+  const name = e.title || 'Трек ' + e.trackId;
+  btn.title = name + (e.artist ? ' — ' + e.artist : '') + '\nОткрыть на music.yandex.ru';
 
   const title = document.createElement('span');
   title.className = 'title';
-  title.textContent = e.title || 'Трек ' + e.trackId;
+  title.appendChild(marquee(name));
   if (e.local) {
     const tag = document.createElement('span');
     tag.className = 'tag';
     tag.textContent = 'свой файл';
     title.appendChild(tag);
   }
-  const artist = document.createElement('span');
-  artist.className = 'artist';
-  artist.textContent = e.artist || '—';
+  const artist = marquee(e.artist || '—');
+  artist.classList.add('artist');
   const when = document.createElement('span');
   when.className = 'when';
   when.textContent = ago(e.at, now, true);
@@ -49,6 +50,29 @@ function trackRow(e: HistoryEvent, now: number): HTMLLIElement {
   li.appendChild(btn);
   return li;
 }
+
+/** Строка, которая прокручивается, если не помещается (см. fitMarquees). */
+function marquee(text: string): HTMLSpanElement {
+  const box = document.createElement('span');
+  box.className = 'marquee';
+  const inner = document.createElement('span');
+  inner.textContent = text;
+  box.appendChild(inner);
+  return box;
+}
+
+/** Включает прокрутку там, где текст длиннее строки. Меряется только на видимом списке. */
+function fitMarquees(): void {
+  for (const box of document.querySelectorAll<HTMLElement>('#history .marquee')) {
+    const inner = box.firstElementChild as HTMLElement | null;
+    const over = inner ? inner.scrollWidth - box.clientWidth : 0;
+    box.classList.toggle('run', over > 2);
+    // скорость ~30 px/с плюс паузы на концах (20% длительности с каждой стороны)
+    box.style.setProperty('--shift', -(over + 8) + 'px');
+    box.style.setProperty('--dur', (2 + over / 30).toFixed(1) + 's');
+  }
+}
+$('recent').addEventListener('toggle', fitMarquees);
 
 async function render(): Promise<void> {
   const r = await ext.storage.local.get([KEYS.list, KEYS.settings, KEYS.status, KEYS.history]);
@@ -74,6 +98,8 @@ async function render(): Promise<void> {
   ul.replaceChildren(...history.slice(0, POPUP_HISTORY_SHOWN).map((e) => trackRow(e, now)));
   $('history-empty').hidden = history.length > 0;
   $('clear').hidden = history.length === 0;
+  $('history-count').textContent = history.length ? '· ' + Math.min(history.length, POPUP_HISTORY_SHOWN) : '';
+  if ($<HTMLDetailsElement>('recent').open) fitMarquees();
 
   const err = $('error');
   err.hidden = !status.lastError;

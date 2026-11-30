@@ -45,6 +45,11 @@ describe('mergeHistory', () => {
       ['1', 10],
     ]);
   });
+  it('пустое название в новом событии не затирает известное', () => {
+    const h1 = mergeHistory([], [ev('1')], 10);
+    const h2 = mergeHistory(h1, [{ trackId: '1', url: 'https://x/1', title: '', artist: '' }], 20);
+    expect(h2[0]).toMatchObject({ trackId: '1', title: 't1', artist: 'a', at: 20 });
+  });
   it('не длиннее HISTORY_MAX', () => {
     const many = Array.from({ length: HISTORY_MAX + 10 }, (_, i) => ev(String(i)));
     expect(mergeHistory([], many, 1)).toHaveLength(HISTORY_MAX);

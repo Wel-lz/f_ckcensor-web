@@ -1,0 +1,30 @@
+# Зачем: событие «замена играет» несёт название и исполнителей только из метаданных базы, а они есть
+# у малой части треков (в базе 2026-11-30 — у 161 из ~2400). Десктопная программа ищет названия сама, а
+# в вебе в истории popup оставалось «Трек <id>» (smoke этапа 5). rememberTrack запоминает ещё название и
+# исполнителей трека — каким его видит пользователь, после подмены, — а noteReplaced берёт их, если в базе
+# пусто. Кандидат в PR апстриму (программе тоже меньше искать).
+--- a/renderer.js
++++ b/renderer.js
+@@ -254,6 +254,8 @@
+             durationMs: t.durationMs > 0 ? t.durationMs : 0,
+             albumId: t.albums && t.albums[0] && t.albums[0].id != null ? String(t.albums[0].id) : '',
+             artistId: t.artists && t.artists[0] && t.artists[0].id != null ? String(t.artists[0].id) : '',
++            title: typeof t.title === 'string' ? t.title : '',
++            artists: Array.isArray(t.artists) ? t.artists.map((a) => a && a.name).filter(Boolean).join(', ') : '',
+         };
+         if (knownTracks.has(id)) knownTracks.delete(id);
+         knownTracks.set(id, info);
+@@ -3659,9 +3661,11 @@
+         // их больше негде взять, а у подменённого Яндекс отдал бы зацензуренные
+         const dto = isCustomId(id) ? customTrackDto(id) : null;
+         const spoof = Object.assign({}, m.tracks[id], localTracks[id] && localTracks[id].title ? { title: localTracks[id].title } : null);
+-        const title = (dto && dto.title) || spoof.title || '';
++        // в базе названия нет — каким трек пришёл от Яндекса (уже с подменой), см. rememberTrack
++        const seen = knownTracks.get(id) || {};
++        const title = (dto && dto.title) || spoof.title || seen.title || '';
+         const artists = (dto && dto.artists) || spoof.artists || [];
+-        const artist = artists.map((a) => a && a.name).filter(Boolean).join(', ');
++        const artist = artists.map((a) => a && a.name).filter(Boolean).join(', ') || seen.artists || '';
+         window.__fkcEvents.push({ trackId: id, url, cover, title, artist });
+     }
+ 

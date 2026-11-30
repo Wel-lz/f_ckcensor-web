@@ -37,16 +37,21 @@
       </div>
     </section>
 
-    <section class="recent">
-      <div class="section-head">
+    <!-- свёрнуто по умолчанию (просьба владельца, этап 5) -->
+    <details id="recent" class="recent">
+      <summary>
+        <span class="chevron" aria-hidden="true"></span>
         <h2>Последние замены</h2>
+        <span id="history-count" class="count"></span>
+      </summary>
+      <div class="section-head">
         <button id="clear" class="link" type="button" hidden>очистить</button>
       </div>
       <ul id="history"></ul>
       <p id="history-empty" class="muted empty" hidden>
         Пока ничего не заменялось. Включите трек из базы на music.yandex.ru — он появится здесь.
       </p>
-    </section>
+    </details>
 
     <p id="error" class="error" hidden></p>
 

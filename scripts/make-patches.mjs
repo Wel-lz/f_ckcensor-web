@@ -446,3 +446,90 @@ makePatch(
     ],
   ],
 );
+
+makePatch(
+  '009-web-track-card-badge.patch',
+  [
+    'Зачем: в карточке трека (data-test-id TRACK_PAGE: своя страница или окно поверх другой) нет значка',
+    'подмены — refreshBadges апстрима знает только строки списков и шапки альбома и исполнителя (smoke этапа 5).',
+    'Значок встаёт в строку «Трек» сразу после родной метки 18+, а без неё — в конец этой строки. Трек — из',
+    'пропа track карточки (trackIdFromTrackProp, патч 008), иначе из адреса.',
+  ],
+  [
+    [
+      '    function updateTrackTitle(title) {',
+      [
+        '    // Карточка трека: значок в строке «Трек» (ENTITY_NAME) после родной метки 18+',
+        '    function updateTrackCard(card) {',
+        '        const header = card.querySelector(\'[data-test-id="ENTITY_HEADER"]\') || card;',
+        "        let badge = header.querySelector('[' + BADGE_ATTR + '][data-fkc-card]');",
+        "        const btn = card.querySelector('[data-test-id=\"' + TRACK_HEADER_MENU_BUTTON + '\"]');",
+        "        const id = (btn && trackIdFromTrackProp(btn)) || pageParam('trackId');",
+        '        const name = header.querySelector(\'[data-test-id="ENTITY_NAME"]\');',
+        '        if (!name || !isTrackSpoofed(id) || hasAddonBadge(header)) {',
+        '            if (badge) badge.remove();',
+        '            return;',
+        '        }',
+        '        if (!badge) {',
+        "            badge = makeBadge('Трек был подменён F_ckCensor');",
+        "            badge.setAttribute('data-fkc-card', '');",
+        "            badge.style.verticalAlign = 'middle';",
+        '        }',
+        '        const mark = name.querySelector(\'svg[data-test-id="EXPLICIT_MARK_ICON"]:not([data-fkc-icon])\');',
+        '        const after = mark && mark.parentElement !== name ? mark.parentElement : mark;',
+        '        if (after) { if (after.nextElementSibling !== badge) after.after(badge); }',
+        '        else if (name.lastElementChild !== badge) name.appendChild(badge);',
+        '    }',
+        '',
+        '    function updateTrackTitle(title) {',
+      ].join('\n'),
+    ],
+    [
+      '        document.querySelectorAll(\'[class*="Meta_titleContainer__"]\').forEach(updateTrackTitle);\n',
+      [
+        '        document.querySelectorAll(\'[class*="Meta_titleContainer__"]\').forEach(updateTrackTitle);',
+        '        document.querySelectorAll(\'[data-test-id="TRACK_PAGE"]\').forEach(updateTrackCard);',
+        '',
+      ].join('\n'),
+    ],
+  ],
+);
+
+makePatch(
+  '010-web-history-titles.patch',
+  [
+    'Зачем: событие «замена играет» несёт название и исполнителей только из метаданных базы, а они есть',
+    'у малой части треков (в базе 2026-11-30 — у 161 из ~2400). Десктопная программа ищет названия сама, а',
+    'в вебе в истории popup оставалось «Трек <id>» (smoke этапа 5). rememberTrack запоминает ещё название и',
+    'исполнителей трека — каким его видит пользователь, после подмены, — а noteReplaced берёт их, если в базе',
+    'пусто. Кандидат в PR апстриму (программе тоже меньше искать).',
+  ],
+  [
+    [
+      [
+        "            artistId: t.artists && t.artists[0] && t.artists[0].id != null ? String(t.artists[0].id) : '',",
+        '        };',
+      ].join('\n'),
+      [
+        "            artistId: t.artists && t.artists[0] && t.artists[0].id != null ? String(t.artists[0].id) : '',",
+        "            title: typeof t.title === 'string' ? t.title : '',",
+        "            artists: Array.isArray(t.artists) ? t.artists.map((a) => a && a.name).filter(Boolean).join(', ') : '',",
+        '        };',
+      ].join('\n'),
+    ],
+    [
+      [
+        "        const title = (dto && dto.title) || spoof.title || '';",
+        '        const artists = (dto && dto.artists) || spoof.artists || [];',
+        "        const artist = artists.map((a) => a && a.name).filter(Boolean).join(', ');",
+      ].join('\n'),
+      [
+        '        // в базе названия нет — каким трек пришёл от Яндекса (уже с подменой), см. rememberTrack',
+        '        const seen = knownTracks.get(id) || {};',
+        "        const title = (dto && dto.title) || spoof.title || seen.title || '';",
+        '        const artists = (dto && dto.artists) || spoof.artists || [];',
+        "        const artist = artists.map((a) => a && a.name).filter(Boolean).join(', ') || seen.artists || '';",
+      ].join('\n'),
+    ],
+  ],
+);

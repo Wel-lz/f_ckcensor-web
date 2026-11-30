@@ -135,11 +135,47 @@ header .muted {
 
 /* ---- последние замены ---- */
 
+summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+summary::-webkit-details-marker {
+  display: none;
+}
+summary:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.chevron {
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+}
+details[open] .chevron {
+  transform: rotate(45deg);
+}
+.count {
+  color: var(--muted);
+  font-size: 12px;
+}
 .section-head {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 4px;
+  justify-content: flex-end;
+  margin: -22px 0 4px;
+  pointer-events: none;
+}
+.section-head button {
+  pointer-events: auto;
 }
 h2 {
   font-size: 12px;
@@ -174,14 +210,46 @@ ul {
   background: var(--hover);
   outline: none;
 }
-.track .title,
-.track .artist {
+.track .title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-weight: 550;
+}
+.track .title .tag {
+  flex: none;
+}
+
+/* Бегущая строка: только для текста, который не помещается (класс run ставит popup.ts) */
+.marquee {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
-.track .title {
-  font-weight: 550;
+.marquee > span {
+  display: inline-block;
+}
+.marquee.run {
+  mask-image: linear-gradient(90deg, #000 85%, transparent);
+}
+.marquee.run > span {
+  animation: marquee var(--dur, 6s) ease-in-out infinite alternate;
+}
+@keyframes marquee {
+  0%,
+  20% {
+    transform: translateX(0);
+  }
+  80%,
+  100% {
+    transform: translateX(var(--shift, 0));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee.run > span {
+    animation: none;
+  }
 }
 .track .artist {
   grid-column: 1;
