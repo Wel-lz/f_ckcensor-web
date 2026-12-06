@@ -19,6 +19,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:e2e": "npm run build:test && playwright test",
+    "upstream:check": "node scripts/upstream-check.mjs",
     "check:security": "node scripts/check-security.mjs && node scripts/check-security.mjs dist-firefox",
     "ci": "npm run lint && npm run typecheck && npm test && npm run package && npm run check:security && npm run test:e2e"
   },

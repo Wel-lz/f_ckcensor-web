@@ -1,0 +1,141 @@
+name: Upstream watch
+
+# Этап 8 (docs/UPSTREAM.md): раз в неделю проверяет, вышла ли новая версия S4YN3X/F_ckCensor, и примеряет к ней
+# сборку: патчи, тесты, упаковку, mock-e2e. Результат — issue с меткой upstream (одна на версию, обновляется).
+# Submodule в репозитории не меняется: обновление делает человек по docs/UPSTREAM.md.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1' # понедельник, 06:17 UTC
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Тег или SHA апстрима (пусто — последний тег vX.Y.Z)'
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    # Здесь выполняется код новой версии апстрима (тесты, e2e): права — только чтение, токен в .git не сохраняется.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      status: ${{ steps.check.outputs.status }}
+      target: ${{ steps.check.outputs.target }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Сравнить с апстримом
+        id: check
+        env:
+          REF: ${{ inputs.ref }}
+        run: node scripts/upstream-check.mjs --ref "$REF" --md upstream-report.md --json upstream-report.json --github-output
+
+      - name: Переключить submodule на новую версию (только в этой сборке)
+        if: steps.check.outputs.status == 'update'
+        env:
+          SHA: ${{ steps.check.outputs.target_sha }}
+        run: git -C upstream checkout --quiet --detach "$SHA"
+
+      - name: Unit + паритет с апстримом
+        id: unit
+        if: steps.check.outputs.status == 'update'
+        continue-on-error: true
+        run: npm test
+
+      - name: Сборка и упаковка (Chromium, Firefox + web-ext lint)
+        id: package
+        if: steps.check.outputs.status == 'update'
+        continue-on-error: true
+        run: npm run package
+
+      - name: Playwright Chromium
+        if: steps.check.outputs.status == 'update' && steps.package.outcome == 'success'
+        run: npx playwright install --with-deps chromium
+
+      - name: Mock-e2e
+        id: e2e
+        if: steps.check.outputs.status == 'update' && steps.package.outcome == 'success'
+        continue-on-error: true
+        run: npm run test:e2e
+
+      - name: Итог пробной сборки
+        if: steps.check.outputs.status == 'update'
+        env:
+          UNIT: ${{ steps.unit.outcome }}
+          PACKAGE: ${{ steps.package.outcome }}
+          E2E: ${{ steps.e2e.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DOC_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/docs/UPSTREAM.md
+        run: |
+          mark() { case "$1" in success) echo '✅';; failure) echo '❌';; *) echo '— не запускалось';; esac; }
+          {
+            echo '### Пробная сборка на новой версии'
+            echo
+            echo "| Шаг | Итог |"
+            echo "|---|---|"
+            echo "| Unit + паритет разбора базы | $(mark "$UNIT") |"
+            echo "| Сборка, web-ext lint, архивы | $(mark "$PACKAGE") |"
+            echo "| Mock-e2e (Chromium) | $(mark "$E2E") |"
+            echo
+            echo "Прогон: $RUN_URL"
+            echo
+            echo "Дальше — по [docs/UPSTREAM.md]($DOC_URL): обновить патчи, проверить новые сетевые запросы"
+            echo '(ADR-008), smoke на music.yandex.ru, выпуск.'
+          } >> upstream-report.md
+          cat upstream-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: upstream-report
+          path: upstream-report.*
+          retention-days: 30
+
+  report:
+    # Только чтение отчёта и issue: кода апстрима здесь нет.
+    needs: check
+    if: needs.check.outputs.status == 'update'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: upstream-report
+
+      - name: Создать или обновить issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ needs.check.outputs.target }}
+        run: |
+          # TARGET — тег vX.Y.Z (проверен скриптом) или переданный вручную ref ([\w.-])
+          title="Апстрим: вышла $TARGET"
+          gh label create upstream --color 5319e7 --description 'Новая версия F_ckCensor' --force
+          num=$(gh issue list --label upstream --state open --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --body-file upstream-report.md
+            echo "обновлён issue #$num"
+          else
+            gh issue create --title "$title" --label upstream --body-file upstream-report.md
+          fi

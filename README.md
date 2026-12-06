@@ -92,6 +92,7 @@ npm run package   # → artifacts/: zip для Chromium и Firefox
 | `npm run lint` / `typecheck` | ESLint + Prettier / tsc |
 | `npm run check:security` | запреты ADR-008 по коду и обеим сборкам |
 | `npm run ci` | всё вышеперечисленное |
+| `npm run upstream:check` | есть ли новая версия F_ckCensor и применяются ли к ней патчи ([docs/UPSTREAM.md](docs/UPSTREAM.md)) |
 
 Как устроено:
 
@@ -113,7 +114,8 @@ submodule `upstream/` (закреплённого на коммите), и на 
 странице как `blob:`.
 
 Документы: решения — [docs/DECISIONS.md](docs/DECISIONS.md), ручная проверка — [docs/SMOKE.md](docs/SMOKE.md),
-разведка — [docs/RECON.md](docs/RECON.md), патчи — [patches/README.md](patches/README.md), изменения —
+разведка — [docs/RECON.md](docs/RECON.md), патчи — [patches/README.md](patches/README.md), обновление апстрима —
+[docs/UPSTREAM.md](docs/UPSTREAM.md), изменения —
 [CHANGELOG.md](CHANGELOG.md).
 
 ## Авторы и лицензия
