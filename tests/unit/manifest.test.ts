@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TEST_MATCHES, buildManifest } from '../../scripts/manifest.mjs';
+import { GECKO_ID } from '../../src/shared/config';
 
 // Утверждённый список из docs/DECISIONS.md, ADR-013. Меняется только вместе с ADR.
 const APPROVED_PERMISSIONS = ['alarms', 'storage'];
@@ -37,5 +38,31 @@ describe('manifest.json (ADR-013)', () => {
     expect(main?.run_at).toBe('document_start');
     expect(isolated && 'world' in isolated).toBe(false);
     expect(isolated?.js).toEqual(['bridge.js']);
+  });
+});
+
+describe('manifest.json для Firefox (ADR-020)', () => {
+  const chromium = buildManifest({ version: '0.1.0' });
+  const firefox = buildManifest({ version: '0.1.0', browser: 'firefox' });
+
+  it('те же разрешения, content scripts и popup, что у Chromium', () => {
+    for (const k of ['permissions', 'host_permissions', 'content_scripts', 'action', 'icons', 'name'] as const) {
+      expect(firefox[k]).toEqual(chromium[k]);
+    }
+  });
+
+  it('фоновый скрипт вместо service worker, ID, сбора данных нет, Firefox от 140', () => {
+    expect(firefox.background).toEqual({ scripts: ['background.js'] });
+    expect(firefox).not.toHaveProperty('minimum_chrome_version');
+    expect(firefox.browser_specific_settings?.gecko).toEqual({
+      id: GECKO_ID,
+      strict_min_version: '140.0',
+      data_collection_permissions: { required: ['none'] },
+    });
+  });
+
+  it('у Chromium нет ключей Firefox', () => {
+    expect(chromium.background).toEqual({ service_worker: 'background.js' });
+    expect(chromium).not.toHaveProperty('browser_specific_settings');
   });
 });

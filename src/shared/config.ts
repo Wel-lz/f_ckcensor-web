@@ -36,6 +36,15 @@ export const MEDIA_CACHE_MAX = 12;
 /** Как часто забирать события из renderer (__fkcTake), мс — APP_SYNC_MS апстрима. */
 export const TAKE_INTERVAL_MS = 2000;
 
+/**
+ * ID расширения в Firefox (ADR-020): нужен для chrome.storage в MV3 и подписи на AMO. После первой подписи не
+ * меняется — иначе Firefox сочтёт новую версию другим расширением.
+ */
+export const GECKO_ID = 'f_ckcensor-web@wel-lz.github.io';
+
+/** С какой версии Firefox работает расширение: world MAIN — с 128, data_collection_permissions — с 140 (ESR). */
+export const FIREFOX_MIN_VERSION = '140.0';
+
 /** permissions манифеста (ADR-013). */
 export const PERMISSIONS = ['storage', 'alarms'] as const;
 

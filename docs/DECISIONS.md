@@ -347,3 +347,42 @@ sequenceDiagram
 «Яндекс» обрабатывает загрузку с задержкой; переход по веб-адресу; отказ при неактивной подмене; кнопки нет на
 паузе и она возвращается после включения). Без любого из патчей 012–015 тесты падают. Хост загрузки, ответ
 `loader/upload-url` для веб-клиента и кнопка в шапке альбома проверяются на живом сайте (smoke 6.x).
+
+## ADR-020 Firefox и упаковка (этап 7)
+
+**Контекст.** ADR-004: код совместим с Firefox, Firefox добавляется на этапе 7. ADR-011: zip для Chromium в
+GitHub Releases, позже `.xpi` через AMO unlisted. Весь код ходит в API через обёртку `ext` (`browser` в Firefox,
+`chrome` в Chromium), Chrome-специфики нет.
+
+**Решение.**
+- **Одна кодовая база, два манифеста** (`scripts/manifest.mjs`, `browser`): `npm run build` → `dist/` (Chromium),
+  `npm run build:firefox` → `dist-firefox/`. Отличия Firefox:
+  - `background.scripts` вместо `background.service_worker`: фоновых service worker в Firefox MV3 нет, тот же
+    `background.js` работает как фоновая страница событий;
+  - `browser_specific_settings.gecko`: ID `f_ckcensor-web@wel-lz.github.io` (`GECKO_ID`), `strict_min_version`
+    `140.0`, `data_collection_permissions: { required: ['none'] }` — расширение ничего не собирает (ADR-008);
+  - Firefox от 140: content scripts в `world: "MAIN"` есть с 128, `data_collection_permissions` — с 140 (ESR).
+    `gecko_android` задаёт только минимальную версию 142, чтобы `web-ext lint` был чистым. Android не цель и не
+    проверяется.
+  - Разрешения, content scripts и popup — те же, что у Chromium (тест `manifest.test.ts`).
+- **ID меняется только до первой подписи на AMO**: после неё Firefox считает расширение с другим ID другим
+  расширением.
+- **`npm run package`** собирает обе версии, прогоняет `web-ext lint` сборки для Firefox (предупреждение = ошибка)
+  и пишет `artifacts/f_ckcensor-web-<версия>-chromium.zip` и `…-firefox.zip`. Архив детерминированный
+  (`scripts/zip.mjs`: файлы по алфавиту, фиксированная дата, без зависимостей): та же сборка даёт тот же архив,
+  его можно сверить с исходниками. `npm run ci` и GitHub CI упаковывают обе версии, проверяют обе сборки
+  `check:security` и выкладывают архивы как артефакт.
+- **Установка до подписи.** Chromium: распаковать zip → «Загрузить распакованное». Firefox: `about:debugging` →
+  «Этот Firefox» → «Загрузить временное дополнение» → zip; до перезапуска браузера. Постоянная установка в Firefox —
+  только после подписи на AMO (unlisted): нужны аккаунт и ключи API владельца. AMO требует исходники, если код
+  собран сборщиком, — это архив репозитория с submodule `upstream/` и `npm run build:firefox`. Подпись и релиз —
+  только по команде владельца (ADR-010).
+
+**Ограничения проверки.** Mock-e2e идут только в Chromium: Playwright не умеет загружать расширения в Firefox.
+Firefox проверяется вручную (smoke 7.x). Главный риск — мост: в Firefox у content scripts свои правила для
+запросов и `postMessage` между мирами. Если на живом сайте Firefox не пустит запрос моста к GitHub, скачивание
+переедет в фоновый скрипт.
+
+**Итог (владелец, 2026-12-06).** Smoke 7.1–7.9 пройден: в Firefox мост работает, переносить скачивание в фоновый
+скрипт не нужно. **В AMO пока не публикуемся**: Firefox — только временная установка из архива. Релиз — в GitHub
+Releases (ADR-011).

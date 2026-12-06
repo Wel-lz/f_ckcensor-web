@@ -66,8 +66,8 @@ for (const file of walk(join(ROOT, 'src'), ['.ts'])) {
 
 // Манифест продакшен-сборки: без адресов mock-стенда и без лишних разрешений.
 const manifest = readFileSync(join(DIST, 'manifest.json'), 'utf8');
-if (DIST.endsWith('dist') && manifest.includes('127.0.0.1'))
-  problems.push('dist/manifest.json: адрес mock-стенда в продакшене');
+if (!DIST.endsWith('dist-test') && manifest.includes('127.0.0.1'))
+  problems.push(`${relative(ROOT, DIST)}/manifest.json: адрес mock-стенда в продакшене`);
 for (const p of ['cookies', 'declarativeNetRequest', 'webRequest', '<all_urls>']) {
   if (manifest.includes(`"${p}"`)) problems.push(`manifest.json: запрещённое разрешение ${p}`);
 }

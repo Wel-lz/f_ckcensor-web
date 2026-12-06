@@ -9,6 +9,7 @@ export default tseslint.config(
       'upstream/',
       'dist/',
       'dist-test/',
+      'dist-firefox/',
       'node_modules/',
       'test-results/',
       'playwright-report/',
