@@ -5,6 +5,9 @@ name: Upstream watch
 # Submodule в репозитории не меняется: обновление делает человек по docs/UPSTREAM.md.
 
 on:
+  push: # ВРЕМЕННО: проверка workflow до слияния (ручной запуск доступен только из main)
+    branches: [stage-8-upstream]
+    paths: [.github/workflows/upstream-watch.yml]
   schedule:
     - cron: '17 6 * * 1' # понедельник, 06:17 UTC
   workflow_dispatch:
