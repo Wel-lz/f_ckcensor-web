@@ -3,7 +3,7 @@
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [SemVer](https://semver.org/lang/ru/).
 Номера ADR — в [docs/DECISIONS.md](docs/DECISIONS.md), патчи — в [patches/README.md](patches/README.md).
 
-## [0.1.0] — не выпущено
+## [0.1.0] — 2026-12-06
 
 Первая версия: порт F_ckCensor `v2.3.9` (`2fa097d`) для music.yandex.ru.
 
